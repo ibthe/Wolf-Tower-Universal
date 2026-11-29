@@ -112,3 +112,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+=================== zapret tpws и sing-box (необязательные способы обхода) ===================
+Если в сборку вошли движки «zapret tpws» и «sing-box», они запускаются как отдельные процессы
+(libtpws.so, libsingbox.so) и не слинкованы с кодом приложения.
+
+zapret (tpws): MIT License, https://github.com/bol-van/zapret
+sing-box: GNU General Public License v3.0 или новее, с дополнительным условием об использовании названия
+(см. текст лицензии ниже), https://github.com/SagerNet/sing-box
+Исходный код sing-box той версии, что вошла в эту сборку, доступен по тегу из списка версий ниже.
+Если в конце этого списка нет текстов лицензий и версий, движки в эту сборку не входили.
