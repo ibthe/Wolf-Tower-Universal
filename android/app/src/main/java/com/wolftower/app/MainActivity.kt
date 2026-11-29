@@ -109,10 +109,6 @@ class MainActivity : ComponentActivity() {
         var netName by remember { mutableStateOf(NetId.describe(ctx)) }
         var crash by remember { mutableStateOf(CrashInfo.read(ctx)) }
         var status by remember { mutableStateOf(LicenseManager.status(ctx)) }
-        var keyInput by remember { mutableStateOf("") }
-        var licenseMsg by remember { mutableStateOf<String?>(null) }
-        var changingKey by remember { mutableStateOf(false) }
-        var justActivated by remember { mutableStateOf(false) }
         var showLicenses by remember { mutableStateOf(false) }
         var advancedOpen by remember { mutableStateOf(false) }
         var logOpen by remember { mutableStateOf(false) }
@@ -126,7 +122,6 @@ class MainActivity : ComponentActivity() {
         val canRun = status.canRun
         val chosenProfiles = profiles.filter { it.id in enabled }
         val chosenNames = chosenProfiles.joinToString(tr(" и ")) { it.name }
-        val licensed = status as? LicenseStatus.Licensed
         val deviceId = remember { LicenseManager.deviceId(ctx) }
 
         val notifPermission = rememberLauncherForActivityResult(
@@ -284,111 +279,6 @@ class MainActivity : ComponentActivity() {
                         }
                         if (running) {
                             Text(tr("Чтобы изменить набор сервисов, сначала остановите защиту."), color = WT.TextDim, fontSize = 12.sp)
-                        }
-                    }
-
-                    // ---------- Лицензия ----------
-                    if (licensed != null && !changingKey) {
-                        // Активирована: только компактная плашка со сроком, поля ключа убраны
-                        val untilMs = licensed.untilMs
-                        val left = LicenseManager.remainingText(licensed)
-                        val soon = untilMs != null && untilMs - System.currentTimeMillis() < 7L * 24 * 3600 * 1000
-                        val shape = RoundedCornerShape(16.dp)
-                        Row(
-                            Modifier.fillMaxWidth().clip(shape).background(WT.Surface).border(1.dp, WT.Outline, shape)
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            KeyGlyph(if (soon) WT.Amber else WT.Ok, 22.dp)
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    when {
-                                        justActivated -> tr("Ключ принят")
-                                        licensed.plan == "trial" -> tr("Пробная лицензия")
-                                        else -> if (licensed.plan == "free") tr("Бесплатная версия") else tr("Лицензия активна")
-                                    },
-                                    color = WT.Text,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 15.sp,
-                                )
-                                Text(
-                                    if (left != null) trf("Осталось {0}", left) else tr("Бессрочная"),
-                                    color = if (soon) WT.Amber else WT.TextDim,
-                                    fontSize = 13.sp,
-                                )
-                            }
-                        }
-                    } else {
-                        WtCard {
-                            Text(tr("Активация"), color = WT.Text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            if (licensed == null) {
-                                Text(LicenseManager.describe(status), color = WT.TextDim, fontSize = 13.sp)
-                            }
-                            Text(tr("ID устройства (нужен для ключа с привязкой)"), color = WT.TextDim, fontSize = 12.sp)
-                            Box(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(WT.SurfaceHigh).padding(14.dp)
-                            ) {
-                                SelectionContainer {
-                                    Text(
-                                        deviceId,
-                                        color = WT.Text,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = 1.sp,
-                                    )
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CopyPill(
-                                    label = tr("Копировать ID"),
-                                    doneLabel = tr("Скопировано"),
-                                    onCopy = { clipboard.setText(AnnotatedString(deviceId)) },
-                                )
-                                SharePill(label = tr("Поделиться"), onClick = {
-                                    val send = Intent(Intent.ACTION_SEND)
-                                        .setType("text/plain")
-                                        .putExtra(Intent.EXTRA_TEXT, trf("ID устройства Wolf Tower: {0}", deviceId))
-                                    startActivity(Intent.createChooser(send, tr("Отправить ID")))
-                                })
-                            }
-                            WtTextField(value = keyInput, onValueChange = { keyInput = it }, label = tr("Лицензионный ключ"))
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                WtButton(
-                                    text = if (busy) tr("Проверка…") else tr("Активировать"),
-                                    enabled = keyInput.isNotBlank() && !busy,
-                                    onClick = {
-                                        busy = true
-                                        val input = keyInput
-                                        thread(isDaemon = true) {
-                                            val error = LicenseManager.activate(ctx, input)
-                                            runOnUiThread {
-                                                licenseMsg = error
-                                                if (error == null) {
-                                                    keyInput = ""
-                                                    changingKey = false
-                                                    justActivated = true
-                                                }
-                                                status = LicenseManager.status(ctx)
-                                                busy = false
-                                            }
-                                        }
-                                    },
-                                )
-                                WtButton(
-                                    text = tr("Вставить"),
-                                    primary = false,
-                                    onClick = { clipboard.getText()?.text?.let { keyInput = it.trim() } },
-                                )
-                                if (licensed != null) {
-                                    WtButton(text = tr("Отмена"), primary = false, onClick = {
-                                        changingKey = false
-                                        licenseMsg = null
-                                    })
-                                }
-                            }
-                            licenseMsg?.let { Text(it, color = WT.Amber, fontSize = 13.sp) }
                         }
                     }
 
@@ -712,14 +602,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         WtCard {
-                            if (licensed != null && !changingKey) {
-                                WtButton(
-                                    text = tr("Ввести другой ключ"),
-                                    primary = false,
-                                    modifier = Modifier.fillMaxWidth(),
-                                    onClick = { changingKey = true },
-                                )
-                            }
                             WtButton(
                                 text = tr("Отправить диагностику"),
                                 primary = false,
