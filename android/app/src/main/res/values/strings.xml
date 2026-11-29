@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Имя приложения: подпись под иконкой, плитка, уведомление, VPN-сеанс и заголовок экрана -->
-    <string name="app_name" translatable="false">Wolf Tower U</string>
-</resources>
