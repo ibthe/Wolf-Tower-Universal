@@ -1,0 +1,484 @@
+package com.wolftower.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.VpnService
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.service.quicksettings.TileService
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+
+class DpiVpnService : VpnService() {
+
+    companion object {
+        const val ACTION_START = "com.wolftower.app.START"
+        const val ACTION_STOP = "com.wolftower.app.STOP"
+
+        private const val CHANNEL = "protection"
+        private const val NOTIF_ID = 1
+        private const val HEAL_COOLDOWN_MS = 30L * 60 * 1000
+
+        val running = MutableStateFlow(false)
+        val log = MutableStateFlow<List<String>>(emptyList())
+
+        fun appendLog(s: String) {
+            log.value = (log.value + s).takeLast(200)
+        }
+
+        fun clearLog() {
+            log.value = emptyList()
+        }
+    }
+
+    private val lock = Any()
+    private val main = Handler(Looper.getMainLooper())
+    private var tun: ParcelFileDescriptor? = null
+
+    @Volatile
+    private var byeDpi: ByeDpiProcess? = null
+
+    /** Процесс zapret tpws или sing-box, когда выбран не ByeDPI (см. Engines). */
+    @Volatile
+    private var altProc: LocalProcess? = null
+
+    /** Способ обхода текущего сеанса: берётся один раз при запуске и не меняется, пока защита работает. */
+    @Volatile
+    private var activeEngine = Engines.BYEDPI
+    private var shim: DohSocksShim? = null
+
+    /** Отдельные ByeDPI для сервисов без SNI (WhatsApp) при нескольких включённых сервисах: порт и процесс по id сервиса. */
+    private val extraPorts = HashMap<String, Int>()
+    private val extraProcs = HashMap<String, ByeDpiProcess>()
+    private var executor: ScheduledExecutorService? = null
+    private var netCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Порт, к которому подключается tun2socks (за ним стоит ByeDPI или DoH-прокси). Новый при каждом запуске. */
+    private var socksPort = 0
+    private var byePort = 0
+
+    /** Стратегии, временно подобранные самопроверкой в этом сеансе (в настройки не записываются). */
+    private val sessionOverrides = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var currentFp = "none"
+    private val lastHeal = HashMap<String, Long>() // только из потока executor
+    private lateinit var tun2socks: Tun2Socks
+
+    override fun onCreate() {
+        super.onCreate()
+        tun2socks = HevTun2Socks(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopAll()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startAll()
+        return START_NOT_STICKY
+    }
+
+    // ---------------------------------------------------------------- запуск
+
+    private fun fail(message: String) {
+        appendLog(message)
+        stopAll()
+        stopSelf()
+    }
+
+    private fun startAll() {
+        if (running.value) return
+        if (!LicenseManager.canRun(this)) {
+            fail(tr("Нужен лицензионный ключ"))
+            return
+        }
+        val engine = Engines.current(this)
+        activeEngine = engine
+        // Стратегии по сервисам есть только у ByeDPI. tpws и sing-box работают одной настройкой на весь трафик,
+        // им от выбранных сервисов нужен лишь список приложений для туннеля.
+        val args = if (engine == Engines.BYEDPI) buildByeArgs() else if (currentSelection().isEmpty()) null else emptyList()
+        if (args == null) {
+            fail(tr("Не выбран ни один сервис"))
+            return
+        }
+        goForeground()
+        appendLog("Способ обхода: ${Engines.label(engine)}")
+
+        // У sing-box свой DoH внутри конфигурации, переходник нужен только перед ByeDPI и tpws.
+        val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine)
+        sessionOverrides.clear()
+        socksPort = Ports.free()
+        byePort = if (doh) Ports.free() else socksPort
+
+        if (engine == Engines.BYEDPI) {
+            val proc = ByeDpiProcess(this)
+            if (!proc.start(byePort, args, ::appendLog)) {
+                fail(tr("ByeDPI не запустился"))
+                return
+            }
+            synchronized(lock) { byeDpi = proc }
+        } else if (!startAltEngine(engine, byePort)) {
+            fail(tr("Способ обхода не запустился"))
+            return
+        }
+
+        val routes = ArrayList<ShimRoute>()
+        if (doh) {
+            // Сервис match_all (чат WhatsApp идёт по Noise без SNI) среди нескольких сервисов не ловится фильтром
+            // --hosts, поэтому для него поднимается свой ByeDPI без фильтра, а переходник направляет в него
+            // домены сервиса по имени.
+            extraPorts.clear()
+            for ((p, st) in dedicatedSelection()) {
+                val port = Ports.free()
+                val ep = ByeDpiProcess(this)
+                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                    fail(tr("ByeDPI не запустился"))
+                    return
+                }
+                synchronized(lock) { extraProcs[p.id] = ep }
+                extraPorts[p.id] = port
+                routes.add(ShimRoute(p.name, p.domains.map { it.lowercase() }, port))
+            }
+            val s = DohSocksShim(socksPort, byePort, ::appendLog, routes)
+            if (!s.start()) {
+                fail(tr("DoH-прокси не запустился"))
+                return
+            }
+            shim = s
+            appendLog("DoH включён: UDP и QUIC отключены, адреса определяются через DoH")
+        }
+
+        val config = ProfilesRepository.load(this)
+        val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
+        val builder = Builder()
+            .setSession("Wolf Tower")
+            .addAddress(HevTun2Socks.TUN_ADDRESS, 32)
+            .addRoute("0.0.0.0", 0)
+            .addDnsServer(HevTun2Socks.MAPDNS_ADDRESS)
+            .setMtu(HevTun2Socks.MTU)
+
+        // Только выбранные сервисы идут через туннель, остальной трафик напрямую
+        for (pkg in chosen.flatMap { it.packages }.distinct()) {
+            try {
+                builder.addAllowedApplication(pkg)
+            } catch (e: Exception) {
+                appendLog("Пропущено (не установлено): $pkg")
+            }
+        }
+
+        val fd = builder.establish()
+        if (fd == null) {
+            fail(tr("Не удалось создать VPN-интерфейс"))
+            return
+        }
+        tun = fd
+        if (!tun2socks.start(fd, "127.0.0.1", socksPort, ::appendLog)) {
+            fail(tr("Туннель не запустился"))
+            return
+        }
+        setRunning(true)
+        appendLog("Запущено. Сервисы: ${chosen.joinToString { it.name }}")
+
+        currentFp = NetId.fingerprint(this)
+        val ex = Executors.newSingleThreadScheduledExecutor()
+        executor = ex
+        ex.scheduleWithFixedDelay(safe { healthCheck() }, 3, 10, TimeUnit.MINUTES)
+        ex.scheduleWithFixedDelay(safe { timeCheck() }, 30, 30, TimeUnit.MINUTES)
+        registerNetworkWatcher()
+    }
+
+    /** Аргументы ByeDPI по текущим выбранным сервисам и стратегиям (учитывают текущую сеть). */
+    private fun buildByeArgs(): List<String>? {
+        val config = ProfilesRepository.load(this)
+        val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
+        if (chosen.isEmpty()) return null
+        val selection = chosen.map {
+            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultStrategy))
+        }
+        appendLog("Стратегии: " + selection.joinToString { "${it.first.name}=${it.second}" })
+
+        val ded = dedicatedSelection(selection)
+        return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(selection.filter { it !in ded })
+    }
+
+    /** Запрет UDP (QUIC): по выбору пользователя, а если не задано, то когда его хотят все сервисы. */
+    private fun noUdpArgs(): List<String> {
+        val config = ProfilesRepository.load(this)
+        val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
+        val blockQuic = Settings.blockQuicPref(this) ?: chosen.all { it.blockQuic }
+        return if (blockQuic) listOf("-U") else emptyList()
+    }
+
+    /**
+     * Сервисы с match_all (WhatsApp), которым нужен отдельный ByeDPI без фильтра по SNI: только когда включено несколько
+     * сервисов и работает DoH-переходник (он знает имя домена до подключения). Один такой сервис работает как раньше.
+     */
+    private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
+        if (activeEngine != Engines.BYEDPI || !Settings.dohEnabled(this)) return emptyList()
+        val active = selection.filter { it.second != "none" }
+        return if (active.size > 1) active.filter { it.first.matchAll } else emptyList()
+    }
+
+    private fun currentSelection(): List<Pair<Profile, String>> {
+        val config = ProfilesRepository.load(this)
+        return config.profiles.filter { it.id in Settings.enabledIds(this) }.map {
+            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultStrategy))
+        }
+    }
+
+    private fun setRunning(value: Boolean) {
+        running.value = value
+        runCatching {
+            TileService.requestListeningState(this, ComponentName(this, VpnTileService::class.java))
+        }
+    }
+
+    // ---------------------------------------------------------------- уведомление
+
+    private fun goForeground() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm.getNotificationChannel(CHANNEL) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(CHANNEL, tr("Защита"), NotificationManager.IMPORTANCE_LOW)
+                )
+            }
+            val stop = PendingIntent.getService(
+                this, 1,
+                Intent(this, DpiVpnService::class.java).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val action = Notification.Action.Builder(
+                Icon.createWithResource(this, R.drawable.ic_tile), tr("Остановить"), stop
+            ).build()
+            val n = Notification.Builder(this, CHANNEL)
+                .setContentTitle("Wolf Tower")
+                .setContentText(tr("Защита включена"))
+                .setSmallIcon(R.drawable.ic_tile)
+                .setOngoing(true)
+                .setContentIntent(open)
+                .addAction(action)
+                .build()
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+        } catch (e: Exception) {
+            appendLog("Уведомление: ${e.message}")
+        }
+    }
+
+    // ---------------------------------------------------------------- фоновые проверки
+
+    private fun safe(block: () -> Unit) = Runnable {
+        try {
+            block()
+        } catch (_: InterruptedException) {
+        } catch (t: Throwable) {
+            appendLog("Ошибка фоновой задачи: ${t.message}")
+        }
+    }
+
+    /** Сверка часов с сетью: при откате времени ключ деактивируется, защита останавливается. */
+    private fun timeCheck() {
+        if (LicenseManager.networkCheck(this) == NetCheck.BEHIND) {
+            appendLog("Время отстаёт от сетевого, ключ деактивирован")
+            main.post {
+                stopAll()
+                stopSelf()
+            }
+        }
+    }
+
+    private fun probeHealthy(p: Profile): Boolean = p.probeHosts.any { Prober.probe(it, socksPort) }
+
+    /**
+     * Самопроверка раз в 10 минут: открываются ли тестовые адреса через работающий туннель. Если сервис не
+     * открывается (дважды с паузой), подбирается другая стратегия только для него и ByeDPI перезапускается.
+     */
+    private fun healthCheck() {
+        if (!running.value || activeEngine != Engines.BYEDPI) return
+        val config = ProfilesRepository.load(this)
+        val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) && it.probeHosts.isNotEmpty() }
+        for (p in chosen) {
+            if (probeHealthy(p)) continue
+            Thread.sleep(15_000)
+            if (probeHealthy(p)) continue
+            val last = lastHeal[p.id] ?: 0L
+            if (System.currentTimeMillis() - last < HEAL_COOLDOWN_MS) continue
+            lastHeal[p.id] = System.currentTimeMillis()
+            healProfile(config, p)
+        }
+    }
+
+    private fun healProfile(config: ProfilesConfig, p: Profile) {
+        val current = sessionOverrides[p.id] ?: Settings.strategyFor(this, p.id, config.defaultStrategy)
+        val candidates = ((if (p.matchAll) emptyList() else listOf("none")) + config.strategies).filter { it != current }
+        appendLog("Проблема с ${p.name}, подбираю другую стратегию…")
+        val stats = AutoProbe.scoreDetailed(this, listOf(p), candidates, { Thread.currentThread().isInterrupted }) { }
+            .getValue(p.id)
+        val top = AutoProbe.rank(p, stats, candidates).firstOrNull()
+        if (top == null) {
+            appendLog("${p.name}: ничего не помогло (возможна блокировка по IP)")
+            return
+        }
+        // Только на время этого сеанса: кратковременный сбой сети не должен навсегда испортить настройки
+        sessionOverrides[p.id] = top.strategy
+        appendLog("${p.name}: временно переключено на ${top.strategy} (${top.ok}/${p.probeHosts.size}, ${top.latencyMs} мс), в настройках без изменений")
+        restartByeDpi()
+    }
+
+    /** Запускает zapret tpws (SOCKS5 без root) или sing-box на локальном порту. Блокирует поток до открытия порта. */
+    private fun startAltEngine(engine: String, port: Int): Boolean {
+        val p = LocalProcess(if (engine == Engines.TPWS) "tpws" else "sing-box")
+        val ok = if (engine == Engines.TPWS) {
+            val bin = NativeBin.file(this, NativeBin.TPWS)
+            if (!NativeBin.available(this, NativeBin.TPWS)) {
+                appendLog("tpws не вошёл в эту сборку")
+                return false
+            }
+            val name = Settings.tpwsStrategy(this)
+            val cmd = listOf(bin.path, "--socks", "--bind-addr=127.0.0.1", "--port=$port") + TpwsArgs.forName(name)
+            appendLog("Запуск tpws на порту $port: ${cmd.drop(1).joinToString(" ")}")
+            p.start(cmd, port, ::appendLog)
+        } else {
+            SingBoxRunner.start(this, engine, port, p, ::appendLog)
+        }
+        if (ok) synchronized(lock) { altProc = p }
+        return ok
+    }
+
+    private fun restartAltEngine(): Boolean {
+        synchronized(lock) {
+            altProc?.stop()
+            altProc = null
+        }
+        return startAltEngine(activeEngine, byePort)
+    }
+
+    /** Перезапускает только ByeDPI (туннель остаётся), с актуальными стратегиями. */
+    private fun restartByeDpi(): Boolean {
+        val args = buildByeArgs() ?: return false
+        synchronized(lock) {
+            byeDpi?.stop()
+            val proc = ByeDpiProcess(this)
+            if (!proc.start(byePort, args, ::appendLog)) {
+                byeDpi = null
+                return false
+            }
+            byeDpi = proc
+            // Отдельные ByeDPI на тех же портах (переходник ходит в них по тем же адресам), с актуальными стратегиями
+            for ((p, st) in dedicatedSelection()) {
+                val port = extraPorts[p.id] ?: continue
+                extraProcs[p.id]?.stop()
+                val ep = ByeDpiProcess(this)
+                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                    extraProcs.remove(p.id)
+                    return false
+                }
+                extraProcs[p.id] = ep
+            }
+        }
+        return true
+    }
+
+    // ---------------------------------------------------------------- смена сети
+
+    private fun registerNetworkWatcher() {
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = scheduleNetworkChange()
+                override fun onLost(network: Network) = scheduleNetworkChange()
+            }
+            netCallback = cb
+            cm.registerDefaultNetworkCallback(cb)
+        } catch (e: Exception) {
+            appendLog("Слежение за сетью: ${e.message}")
+        }
+    }
+
+    private fun unregisterNetworkWatcher() {
+        val cb = netCallback ?: return
+        runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(cb) }
+        netCallback = null
+    }
+
+    private fun scheduleNetworkChange() {
+        try {
+            executor?.schedule(safe { onNetworkChanged() }, 2, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun onNetworkChanged() {
+        if (!running.value) return
+        val fp = NetId.fingerprint(this)
+        if (fp == "none" || fp == currentFp) return
+        currentFp = fp
+        appendLog("Сеть сменилась: ${NetId.describe(this)}")
+        when (activeEngine) {
+            // стратегии для новой сети берутся из памяти, если для неё уже подбирали
+            Engines.BYEDPI -> restartByeDpi()
+            // WireGuard держит UDP-сокет к Cloudflare: после смены сети его проще пересоздать
+            Engines.SB_WARP -> restartAltEngine()
+            // tpws и sing-box (фрагменты) не привязаны к сети: новые соединения сами идут по новой
+            else -> {}
+        }
+        executor?.schedule(safe { healthCheck() }, 20, TimeUnit.SECONDS)
+    }
+
+    // ---------------------------------------------------------------- остановка
+
+    /** Безопасно вызывать несколько раз: каждый шаг защищён, чтобы остановка не роняла приложение. */
+    private fun stopAll() {
+        runCatching { executor?.shutdownNow() }
+        executor = null
+        unregisterNetworkWatcher()
+        runCatching { tun2socks.stop() }
+        runCatching { shim?.stop() }
+        shim = null
+        synchronized(lock) {
+            runCatching { byeDpi?.stop() }
+            byeDpi = null
+            runCatching { altProc?.stop() }
+            altProc = null
+            for (ep in extraProcs.values) runCatching { ep.stop() }
+            extraProcs.clear()
+            extraPorts.clear()
+        }
+        runCatching { tun?.close() }
+        tun = null
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        if (running.value) appendLog("Остановлено")
+        setRunning(false)
+    }
+
+    override fun onDestroy() {
+        stopAll()
+        super.onDestroy()
+    }
+
+    override fun onRevoke() {
+        stopAll()
+        super.onRevoke()
+    }
+}
