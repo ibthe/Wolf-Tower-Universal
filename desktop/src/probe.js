@@ -135,7 +135,7 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
         }
         const rawHeaders = header.slice(0, split);
         const lines = rawHeaders.split('\r\n');
-        const match = /^HTTP\/\d(?:\.\d)?\.+(\d{3})(?:\.|$)/i.exec(lines[0] || '');
+        const match = /^HTTP\/\d(?:\.\d)?\s+(\d{3})(?:\s|$)/i.exec(lines[0] || '');
         const code = match ? Number(match[1]) : 0;
         statusOk = code >= 200 && code < 400;
         const headers = {};
