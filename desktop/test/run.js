@@ -277,43 +277,12 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(l.deviceId));
   });
 
-  await test('лицензия: активация, статус, срок, откат часов', async () => {
-    const t0 = Date.now();
-    let now = t0;
-    const l = mk({ now: () => now });
-    assert.strictEqual(l.status().kind, 'not_activated');
-    assert.strictEqual(await l.activate('мусор'), 'Неверный формат ключа');
-    assert(/проверку подписи/.test(await l.activate('WT1.xxx.yyy')));
-    assert.strictEqual(await l.activate(lic.any), null);
+  await test('лицензия отключена: запуск доступен без ключа и срока', () => {
+    const l = mk();
     assert.strictEqual(l.status().kind, 'licensed');
-    now = t0 + 40 * 86400000; // ключ на 30 дней уже истёк
-    assert.strictEqual(l.status().kind, 'expired');
-    now = t0 - 3 * 86400000; // откат на 3 дня назад
-    assert.strictEqual(l.status().kind, 'tampered');
-    // бессрочный ключ работает независимо от отката
-    const l2 = mk({ now: () => now });
-    assert.strictEqual(await l2.activate(lic.perp), null);
-    assert.strictEqual(l2.status().kind, 'licensed');
-  });
-
-  await test('лицензия: сверка с сетью деактивирует ключ при отставании часов', async () => {
-    const store = new Store(fs.mkdtempSync(path.join(tmp, 's-')));
-    let skew = 0;
-    const l = new License({ store, publicKeyB64: lic.pub, machineId: 'm', skewFn: async () => skew });
-    assert.strictEqual(await l.activate(lic.any), null);
-    skew = -2 * 3600 * 1000; // компьютер отстаёт на 2 часа
-    assert.strictEqual(await l.networkCheck(), 'BEHIND');
-    assert.strictEqual(l.status().kind, 'tampered');
-    assert(/отстаёт/.test(await l.activate(lic.any)));
-    skew = null; // сети нет: ключ ввести нельзя, пока флаг нарушения не снят
-    assert(/Нужен интернет/.test(await l.activate(lic.any)));
-    skew = 5000; // часы в норме, флаг снимается
-    assert.strictEqual(await l.networkCheck(), 'OK');
-    assert.strictEqual(await l.activate(lic.any), null);
-    assert.strictEqual(l.status().kind, 'licensed');
-    skew = 3 * 3600 * 1000; // часы спешат: ключ не трогаем
-    assert.strictEqual(await l.networkCheck(), 'OK');
-    assert.strictEqual(l.status().kind, 'licensed');
+    assert.strictEqual(l.status().plan, 'free');
+    assert.strictEqual(l.status().until, null);
+    assert.strictEqual(l.canRun(), true);
   });
 
   await test('автоподбор: максимум успехов, при равенстве более ранний', () => {
