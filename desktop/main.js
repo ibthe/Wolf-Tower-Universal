@@ -105,12 +105,7 @@ async function toggleProtection() {
     if (engine.running) {
       await engine.stop();
     } else {
-      await license.networkCheck();
-      if (!license.canRun()) {
-        appendLog('Нужен лицензионный ключ');
-      } else {
-        await engine.start();
-      }
+      await engine.start();
     }
   } finally {
     busy = false;
@@ -121,7 +116,7 @@ async function toggleProtection() {
 async function runProbe() {
   const ids = enabledIds();
   const profiles = config.profiles.filter((p) => ids.includes(p.id));
-  if (probe.running || engine.running || !profiles.length || !license.canRun()) return;
+  if (probe.running || engine.running || !profiles.length) return;
   probeCancel = false;
   probe = { running: true, done: false, progress: tr('Подготовка…'), report: '', scores: {} };
   pushState();
@@ -252,17 +247,6 @@ app.whenReady().then(async () => {
     tray = null;
   }
 
-  // Сверка часов с сетью при запуске и раз в 30 минут, пока защита работает
-  license.networkCheck().then(pushState);
-  clockTimer = setInterval(async () => {
-    if (!engine.running) return;
-    if ((await license.networkCheck()) === 'BEHIND') {
-      appendLog('Время отстаёт от сетевого, ключ деактивирован');
-      await engine.stop();
-      pushState();
-    }
-  }, 30 * 60 * 1000);
-
   app.on('activate', showWindow);
 });
 
@@ -272,7 +256,6 @@ app.on('before-quit', async (e) => {
   if (quitting) return;
   e.preventDefault();
   quitting = true;
-  if (clockTimer) clearInterval(clockTimer);
   try {
     await engine.shutdown();
   } catch (_) {
