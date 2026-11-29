@@ -271,6 +271,58 @@ object Warp {
 
 /** Запуск sing-box: проверка конфигурации (ошибка сразу видна в логе), затем сам процесс. */
 object SingBoxRunner {
+    fun startTcpUdpRouter(
+        ctx: Context,
+        inboundPort: Int,
+        tcpProxyPort: Int,
+        tcpEngine: String,
+        proc: LocalProcess,
+        onLog: (String) -> Unit,
+    ): Boolean {
+        val bin = NativeBin.file(ctx, NativeBin.SINGBOX)
+        if (!bin.isFile) {
+            onLog("sing-box UDP router unavailable: binary missing")
+            return false
+        }
+        val dns = Settings.sbDns(ctx)
+        val chosen = ProfilesRepository.load(ctx).profiles.filter { it.id in Settings.enabledIds(ctx) }
+        val blocked = chosen.filter { it.blockQuic }.flatMap { it.domains }
+        val warp = tcpEngine == Engines.SB_WARP
+        val account = if (warp) WarpAccount.fromJson(Settings.warpAccount(ctx)) else null
+        if (warp && account == null) {
+            onLog("WARP account missing; UDP router cannot start")
+            return false
+        }
+        val tcpKind = when (tcpEngine) {
+            Engines.BYEDPI -> OutboundKind.BYEDPI
+            Engines.TPWS -> OutboundKind.TPWS
+            Engines.SB_WARP -> OutboundKind.SINGBOX_WARP
+            else -> OutboundKind.SINGBOX_DIRECT
+        }
+        val udpKind = if (warp) OutboundKind.SINGBOX_WARP else OutboundKind.SINGBOX_DIRECT
+        val plan = TransportPlan.androidTcpUdp(tcpKind, udpKind, OutboundKind.SINGBOX_DIRECT, blocked.isNotEmpty())
+        plan.validate().forEach { onLog("Transport plan error: $it") }
+        val cfg = SingBoxConfig.tcpUdpRouter(inboundPort, tcpProxyPort, dns, warp, account, blocked)
+        val dir = File(ctx.filesDir, "singbox-router").apply { mkdirs() }
+        val file = File(dir, "config.json")
+        file.writeText(cfg.toString(2))
+        return try {
+            val check = ProcessBuilder(bin.path, "check", "-c", file.path, "-D", dir.path)
+                .redirectErrorStream(true).start()
+            val output = check.inputStream.bufferedReader().readText()
+            val code = check.waitFor()
+            if (code != 0) {
+                onLog("sing-box router config rejected: ${output.trim().take(500)}")
+                return false
+            }
+            onLog("sing-box router: TCP -> ${tcpEngine.uppercase()} SOCKS :$tcpProxyPort; UDP -> ${if (warp) "WARP" else "direct"}; DNS=$dns")
+            proc.start(listOf(bin.path, "run", "-c", file.path, "-D", dir.path), inboundPort, onLog, 8000)
+        } catch (e: Exception) {
+            onLog("sing-box router startup failed: ${e.message}")
+            false
+        }
+    }
+
     fun start(ctx: Context, engine: String, port: Int, proc: LocalProcess, onLog: (String) -> Unit): Boolean {
         val bin = NativeBin.file(ctx, NativeBin.SINGBOX)
         if (!bin.isFile) {
