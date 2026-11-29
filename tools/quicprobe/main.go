@@ -15,7 +15,7 @@ import (
 )
 
 type socksPacketConn struct {
-	control *net.TCPConn
+	control net.Conn
 	udp     *net.UDPConn
 	relay   *net.UDPAddr
 	target  *net.UDPAddr
@@ -42,7 +42,7 @@ func openSocksUDP(proxy string) (*socksPacketConn, error) {
 	case 3:
 		l := make([]byte, 1); if _, err = readFull(c, l); err != nil { return fail(err) }
 		b := make([]byte, int(l[0])); if _, err = readFull(c, b); err != nil { return fail(err) }
-		ip = net.ParseIP(string(b))
+		ips, lookupErr := net.LookupIP(string(b)); if lookupErr == nil && len(ips) > 0 { ip = ips[0] }
 	default:
 		return fail(errors.New("invalid relay address type"))
 	}
