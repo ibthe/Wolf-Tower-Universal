@@ -92,6 +92,70 @@ object SingBoxConfig {
 
     private fun log() = obj("level" to "warn", "timestamp" to false)
 
+    /**
+     * UDP-aware gateway for the Android TUN adapter.
+     * TCP is explicitly detoured to the local ByeDPI/tpws SOCKS listener; UDP never enters that TCP-only proxy.
+     */
+    fun tcpUdpRouter(
+        inboundPort: Int,
+        tcpProxyPort: Int,
+        dnsChoice: String,
+        udpViaWarp: Boolean,
+        warpAccount: WarpAccount?,
+        quicBlockedDomains: List<String>,
+    ): JSONObject {
+        val tcpOutbound = obj(
+            "type" to "socks",
+            "tag" to "tcp-proxy",
+            "server" to "127.0.0.1",
+            "server_port" to tcpProxyPort,
+            "version" to "5",
+        )
+        val outbounds = arr(tcpOutbound, obj("type" to "direct", "tag" to "udp-direct"))
+        val endpoints = JSONArray()
+        var udpTag = "udp-direct"
+        if (udpViaWarp) {
+            val a = requireNotNull(warpAccount) { "WARP account is required for WARP UDP outbound" }
+            val addresses = arr(a.addressV4 + "/32")
+            if (a.addressV6.isNotBlank()) addresses.put(a.addressV6 + "/128")
+            val peer = obj(
+                "address" to a.peerHost,
+                "port" to a.peerPort,
+                "public_key" to a.peerPublicKey,
+                "allowed_ips" to arr("0.0.0.0/0", "::/0"),
+                "reserved" to JSONArray(a.reserved),
+            )
+            endpoints.put(obj(
+                "type" to "wireguard", "tag" to "udp-warp", "address" to addresses,
+                "private_key" to a.privateKey, "mtu" to 1280, "peers" to arr(peer),
+            ))
+            udpTag = "udp-warp"
+        }
+        val rules = JSONArray()
+        if (quicBlockedDomains.isNotEmpty()) {
+            rules.put(obj(
+                "domain_suffix" to JSONArray(quicBlockedDomains.distinct()),
+                "network" to "udp",
+                "port" to 443,
+                "action" to "reject",
+            ))
+        }
+        rules.put(obj("network" to "tcp", "action" to "route", "outbound" to "tcp-proxy"))
+        rules.put(obj("network" to "udp", "action" to "route", "outbound" to udpTag))
+        return obj(
+            "log" to log(),
+            "dns" to dns(dnsChoice, if (udpViaWarp) "udp-warp" else "udp-direct"),
+            "inbounds" to arr(inbound(inboundPort)),
+            "outbounds" to outbounds,
+            "endpoints" to endpoints,
+            "route" to obj(
+                "rules" to rules,
+                "final" to udpTag,
+                "default_domain_resolver" to "remote",
+            ),
+        )
+    }
+
     /** Без сервера: имена через DoH, TLS-рукопожатие режется на фрагменты. */
     fun fragment(port: Int, dnsChoice: String): JSONObject = obj(
         "log" to log(),
