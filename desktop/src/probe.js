@@ -101,7 +101,11 @@ function withTimeout(promise, ms) {
 function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
   return new Promise((resolve) => {
     let total = 0;
-    let head = '';
+    let header = '';
+    let headerDone = false;
+    let statusOk = false;
+    let contentLength = null;
+    let chunked = false;
     let finished = false;
     let budgetTimer = null;
     const done = (value) => {
@@ -112,18 +116,63 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
       sock.on('error', () => {});
       resolve(value);
     };
-    // Лимит по времени: поток, который идёт, но слишком медленно (замедление), считается неуспехом
+    const complete = () => {
+      if (!headerDone || !statusOk) return false;
+      if (chunked) return total >= minBytes;
+      if (contentLength !== null) {
+        if (total < contentLength) return false;
+        return total >= minBytes || total === contentLength;
+      }
+      return total >= minBytes;
+    };
+    const onData = (d) => {
+      if (!headerDone) {
+        header += d.toString('latin1');
+        const split = header.indexOf('\\r\\n\\r\\n');
+        if (split < 0) {
+          if (header.length > 32768) done(false);
+          return;
+        }
+        const rawHeaders = header.slice(0, split);
+        const lines = rawHeaders.split('\\r\\n');
+        const match = /^HTTP\\/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)/i.exec(lines[0] || '');
+        const code = match ? Number(match[1]) : 0;
+        statusOk = code >= 200 && code < 400;
+        const headers = {};
+        for (const line of lines.slice(1)) {
+          const at = line.indexOf(':');
+          if (at > 0) headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
+        }
+        const length = headers['content-length'];
+        if (length !== undefined && /^\\d+$/.test(length)) contentLength = Number(length);
+        chunked = /\\bchunked\\b/i.test(headers['transfer-encoding'] || '');
+        const bodyInFirstChunk = header.slice(split + 4);
+        total += Buffer.byteLength(bodyInFirstChunk, 'latin1');
+        header = '';
+        headerDone = true;
+        if (!statusOk) return done(false);
+      } else {
+        total += d.length;
+      }
+      if (complete()) done(true);
+    };
     if (budgetMs > 0) budgetTimer = setTimeout(() => done(false), budgetMs);
     sock.setTimeout(timeoutMs);
     sock.on('timeout', () => done(false));
     sock.on('error', () => done(false));
-    sock.on('data', (d) => {
-      if (head.length < 16) head += d.toString('latin1', 0, Math.min(d.length, 16 - head.length));
-      total += d.length;
-      if (total >= minBytes) done(head.startsWith('HTTP/'));
+    sock.on('data', onData);
+    sock.on('end', () => {
+      if (!headerDone || !statusOk) return done(false);
+      if (chunked) return done(total >= minBytes);
+      if (contentLength !== null) return done(total === contentLength && (total >= minBytes || total === contentLength));
+      return done(true);
     });
-    sock.on('end', () => done(head.startsWith('HTTP/')));
-    sock.on('close', () => done(head.startsWith('HTTP/') && total > 0));
+    sock.on('close', () => {
+      if (!headerDone || !statusOk) return done(false);
+      if (chunked) return done(total >= minBytes);
+      if (contentLength !== null) return done(total === contentLength);
+      return done(true);
+    });
   });
 }
 
