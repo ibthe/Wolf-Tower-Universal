@@ -284,7 +284,7 @@ object SingBoxRunner {
             onLog("sing-box UDP router unavailable: binary missing")
             return false
         }
-        val dns = Settings.sbDns(ctx)
+        val dns = if (Settings.dohEnabled(ctx)) Settings.sbDns(ctx) else "system"
         val chosen = ProfilesRepository.load(ctx).profiles.filter { it.id in Settings.enabledIds(ctx) }
         val blocked = chosen.filter { it.blockQuic }.flatMap { it.domains }
         val warp = tcpEngine == Engines.SB_WARP
