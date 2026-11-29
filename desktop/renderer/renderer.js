@@ -2,8 +2,6 @@ const $ = (id) => document.getElementById(id);
 let S = null;
 let logOpen = false;
 let advOpen = false;
-let keyOpen = null; // null: решает состояние лицензии
-let justActivated = false;
 let logs = [];
 let rawTouched = false;
 
@@ -183,53 +181,37 @@ function render() {
   const profile = S.profiles.find((p) => p.id === advId);
   const chosen = S.profiles.filter((p) => S.enabled.includes(p.id));
   const names = chosen.map((p) => p.name).join(tr(' и '));
-  const canRun = S.license.licensed;
   const busy = S.busy || S.probe.running;
 
   // ----- кнопка и статус
   const t = $('toggle');
   t.classList.toggle('on', S.running);
   t.classList.toggle('busy', busy);
-  t.disabled = busy || (!S.running && (!canRun || !chosen.length));
+  t.disabled = busy || (!S.running && !chosen.length);
   const head = $('status');
   head.textContent = S.running
     ? tr('Защита включена')
     : S.probe.running
       ? tr('Подбор стратегии…')
       : S.busy
-        ? tr('Проверка лицензии…')
+        ? tr('Подготовка защиты…')
         : tr('Защита выключена');
   head.classList.toggle('on-text', S.running);
   $('hint').textContent = S.running
     ? trf(chosen.length === 1 ? '{0} идёт через обход' : '{0} идут через обход', names)
-    : !canRun
-      ? tr('Для запуска введите лицензионный ключ')
-      : !chosen.length
+    : !chosen.length
         ? tr('Включите хотя бы один сервис ниже')
         : trf('Нажмите кнопку, чтобы разблокировать {0}', names);
-  $('hint').classList.toggle('amber', !S.running && (!canRun || !chosen.length));
+  $('hint').classList.toggle('amber', !S.running && !chosen.length);
   renderServices();
 
-  // ----- лицензия: после активации поля ключа убираются, остаётся только срок
-  const showKey = keyOpen === null ? !canRun : keyOpen;
-  $('licenseChip').hidden = !(canRun && !showKey);
-  $('keyCard').hidden = !showKey;
-  if (canRun) {
-    const left = leftText(S.license.untilMs);
-    const soon = typeof S.license.untilMs === 'number' && S.license.untilMs - Date.now() < 7 * 86400000;
-    $('licenseChip').classList.toggle('soon', soon);
-    $('licTitle').textContent = justActivated ? tr('Ключ принят') : S.license.plan === 'free' ? tr('Бесплатная версия') : S.license.plan === 'trial' ? tr('Пробная лицензия') : tr('Лицензия активна');
-    $('licSub').textContent = left ? trf('Осталось {0}', left) : tr('Бессрочная');
-  }
-  $('licenseText').textContent = canRun ? '' : S.license.text;
-  $('licenseText').hidden = canRun;
-  $('deviceId').textContent = S.license.deviceId;
-  $('keyCancel').hidden = !(canRun && showKey);
-  $('newKeyBtn').hidden = !(canRun && !showKey);
+  $('licenseChip').hidden = false;
+  $('licTitle').textContent = tr('Бесплатная версия');
+  $('licSub').textContent = '';
 
   // ----- стратегия
   const cur = S.chosen[profile.id];
-  $('probeBtn').disabled = S.running || S.probe.running || !canRun || !chosen.length;
+  $('probeBtn').disabled = S.running || S.probe.running || !chosen.length;
   $('probeProgress').textContent = S.probe.running ? S.probe.progress : '';
   $('probeCancel').hidden = !S.probe.running;
   $('probeReport').textContent = S.probe.report || '';
@@ -260,16 +242,6 @@ $('advToggle').addEventListener('click', () => {
   advOpen = !advOpen;
   render();
 });
-$('newKeyBtn').addEventListener('click', () => {
-  keyOpen = true;
-  render();
-});
-$('keyCancel').addEventListener('click', () => {
-  keyOpen = null;
-  $('licenseMsg').textContent = '';
-  render();
-});
-setupCopyButton($('copyId'), () => S.license.deviceId);
 setupCopyButton($('logCopy'), () => logs.join('\n'));
 $('paste').addEventListener('click', async () => {
   $('keyInput').value = (await window.wt.paste()).trim();
