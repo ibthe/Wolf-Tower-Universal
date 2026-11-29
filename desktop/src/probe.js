@@ -128,14 +128,14 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
     const onData = (d) => {
       if (!headerDone) {
         header += d.toString('latin1');
-        const split = header.indexOf('\\r\\n\\r\\n');
+        const split = header.indexOf('\r\n\r\n');
         if (split < 0) {
           if (header.length > 32768) done(false);
           return;
         }
         const rawHeaders = header.slice(0, split);
-        const lines = rawHeaders.split('\\r\\n');
-        const match = /^HTTP\\/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)/i.exec(lines[0] || '');
+        const lines = rawHeaders.split('\r\n');
+        const match = /^HTTP\/\d(?:\.\d)?\.+(\d{3})(?:\.|$)/i.exec(lines[0] || '');
         const code = match ? Number(match[1]) : 0;
         statusOk = code >= 200 && code < 400;
         const headers = {};
@@ -144,8 +144,8 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
           if (at > 0) headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
         }
         const length = headers['content-length'];
-        if (length !== undefined && /^\\d+$/.test(length)) contentLength = Number(length);
-        chunked = /\\bchunked\\b/i.test(headers['transfer-encoding'] || '');
+        if (length !== undefined && /^\d+$/.test(length)) contentLength = Number(length);
+        chunked = /\.chunked\./i.test(headers['transfer-encoding'] || '');
         const bodyInFirstChunk = header.slice(split + 4);
         total += Buffer.byteLength(bodyInFirstChunk, 'latin1');
         header = '';
