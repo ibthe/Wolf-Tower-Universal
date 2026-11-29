@@ -31,7 +31,8 @@ object DiagReport {
             Engines.BYEDPI, Engines.TPWS -> {
                 sb.appendLine("TCP: SOCKS-маршрут через ${Engines.label(Engines.current(ctx))}")
                 sb.appendLine("UDP: НЕ ПОДДЕРЖИВАЕТСЯ выбранным TCP-движком; UDP ASSOCIATE не передаётся в ByeDPI/tpws")
-                sb.appendLine("QUIC/STUN/UDP-звонки: не подтверждены; при включённой блокировке QUIC возможен откат приложений на TCP")
+                sb.appendLine("QUIC: через tpws/ByeDPI не поддерживается; при включённой блокировке QUIC приложение может перейти на TCP")
+                sb.appendLine("WhatsApp: TCP-соединение чата может проверяться отдельно; звонки (STUN/ICE/media по UDP) через tpws не поддерживаются")
             }
             Engines.SB_FRAGMENT, Engines.SB_WARP -> {
                 sb.appendLine("TCP: sing-box mixed inbound; исходящий маршрут зависит от режима")
