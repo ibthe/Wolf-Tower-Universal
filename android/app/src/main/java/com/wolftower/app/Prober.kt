@@ -117,15 +117,15 @@ object Prober {
             val at = it.indexOf(':')
             if (at <= 0) null else it.substring(0, at).trim().lowercase() to it.substring(at + 1).trim()
         }.toMap()
-        val bodyBytes = bytes.size - (split + 4)
+        val bodyBytes = (bytes.size - (split + 4)).toLong()
         val contentLength = headers["content-length"]?.toLongOrNull()
         val chunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
-        if (chunked) return if (bodyBytes >= minBytes) true else if (eof) false else null
+        if (chunked) return if (bodyBytes >= minBytes.toLong()) true else if (eof) false else null
         if (contentLength != null) {
             if (bodyBytes > contentLength) return false
             if (bodyBytes == contentLength) return true
             if (eof) return false
-            return if (bodyBytes >= minBytes && bodyBytes >= contentLength) true else null
+            return if (bodyBytes >= minBytes.toLong() && bodyBytes >= contentLength) true else null
         }
         if (bodyBytes >= minBytes) return true
         return if (eof) true else null
