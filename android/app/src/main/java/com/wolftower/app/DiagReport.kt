@@ -35,7 +35,7 @@ object DiagReport {
             Engines.BYEDPI, Engines.TPWS -> {
                 sb.appendLine("TCP: sing-box SOCKS inbound -> ${Engines.label(Engines.current(ctx))} SOCKS outbound")
                 sb.appendLine("UDP: sing-box SOCKS inbound -> direct UDP outbound (проверка SOCKS5 UDP/DNS UDP/STUN выполняется отдельно)")
-                sb.appendLine("QUIC: UDP outbound доступен, но QUIC v1 handshake пока не реализован в диагностическом клиенте")
+                sb.appendLine("QUIC: проверяется отдельным QUIC v1 handshake через SOCKS UDP relay; статус смотрите в протокольном отчёте")
                 sb.appendLine("WhatsApp: HTTPS-проверка не доказывает Noise chat; звонки требуют успешных STUN/ICE/media проверок")
             }
             Engines.SB_FRAGMENT, Engines.SB_WARP -> {
