@@ -63,32 +63,32 @@ object Prober {
 
             val input = ssl.inputStream
             val buf = ByteArray(8192)
-            val head = ByteArrayOutputStream()
+            val response = ByteArrayOutputStream()
             var total = 0
             var eof = false
+            var result: Boolean? = null
             val startNs = System.nanoTime()
-            while (total < minBytes) {
-                // Лимит по времени: поток, который идёт, но слишком медленно (замедление), считается неуспехом
+            while (result == null) {
                 if (budgetMs > 0) {
                     val left = budgetMs - (System.nanoTime() - startNs) / 1_000_000
                     if (left <= 0) break
-                    ssl.soTimeout = minOf(timeoutMs.toLong(), left).toInt()
+                    ssl.soTimeout = minOf(timeoutMs.toLong(), left).toInt().coerceAtLeast(1)
                 }
                 val n = try {
                     input.read(buf)
                 } catch (_: SocketTimeoutException) {
-                    -2
+                    break
                 }
-                if (n == -2) break
                 if (n < 0) {
                     eof = true
                     break
                 }
-                if (head.size() < 16) head.write(buf, 0, minOf(n, 16 - head.size()))
+                response.write(buf, 0, n)
                 total += n
+                result = responseState(response.toByteArray(), minBytes, eof = false)
             }
-            val statusOk = head.toString(Charsets.ISO_8859_1).startsWith("HTTP/")
-            val ok = statusOk && (eof || total >= minBytes)
+            if (result == null && eof) result = responseState(response.toByteArray(), minBytes, eof = true)
+            val ok = result == true
             val readMs = maxOf(1L, (System.nanoTime() - startNs) / 1_000_000)
             ProbeResult(ok, latencyMs, if (ok) (total * 1000L / readMs / 1024).toInt() else 0)
         } catch (_: Exception) {
@@ -99,5 +99,35 @@ object Prober {
             } catch (_: Exception) {
             }
         }
+    }
+
+    /**
+     * null = читать дальше; true = ответ пригоден для проверки; false = HTTP-ошибка/некорректный ответ.
+     * Учитывает статус и Content-Length, чтобы 403 и обрезанные ответы не становились ложным успехом.
+     */
+    private fun responseState(bytes: ByteArray, minBytes: Int, eof: Boolean): Boolean? {
+        val text = bytes.toString(Charsets.ISO_8859_1)
+        val split = text.indexOf("\\r\\n\\r\\n")
+        if (split < 0) return if (bytes.size > 32_768 || eof) false else null
+        val lines = text.substring(0, split).split("\\r\\n")
+        val status = Regex("^HTTP/\\\\d(?:\\\\.\\\\d)?\\\\s+(\\\\d{3})(?:\\\\s|$)", RegexOption.IGNORE_CASE)
+            .find(lines.firstOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return false
+        if (status !in 200..399) return false
+        val headers = lines.drop(1).mapNotNull {
+            val at = it.indexOf(':')
+            if (at <= 0) null else it.substring(0, at).trim().lowercase() to it.substring(at + 1).trim()
+        }.toMap()
+        val bodyBytes = bytes.size - (split + 4)
+        val contentLength = headers["content-length"]?.toLongOrNull()
+        val chunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+        if (chunked) return if (bodyBytes >= minBytes) true else if (eof) false else null
+        if (contentLength != null) {
+            if (bodyBytes > contentLength) return false
+            if (bodyBytes == contentLength) return true
+            if (eof) return false
+            return if (bodyBytes >= minBytes && bodyBytes >= contentLength) true else null
+        }
+        if (bodyBytes >= minBytes) return true
+        return if (eof) true else null
     }
 }
