@@ -64,7 +64,7 @@ object ServiceDiagnostics {
                 appendLine("NOT_RUN: no QUIC v1 client is integrated. UDP relay and STUN success are not QUIC proof.")
                 appendLine("No credentials, message contents, account identifiers or full URLs are recorded.")
             }
-            state.value = ServiceDiagnosticsState(doneReport(report))
+            state.value = doneReport(report)
         }
     }
 
