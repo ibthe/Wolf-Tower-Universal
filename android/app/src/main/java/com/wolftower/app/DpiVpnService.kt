@@ -274,7 +274,7 @@ class DpiVpnService : VpnService() {
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
         if (activeEngine != Engines.BYEDPI) return emptyList()
         val active = selection.filter { it.second != "none" }
-        return if (active.size > 1) active.filter { it.first.matchAll } else emptyList()
+        return if (selection.size > 1) active.filter { it.first.matchAll } else emptyList()
     }
 
     private fun currentSelection(): List<Pair<Profile, String>> {
