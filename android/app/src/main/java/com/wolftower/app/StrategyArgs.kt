@@ -28,6 +28,13 @@ object StrategyArgs {
         "chain-fake" to listOf("-f-1", "-t", "8", "-s1+s", "-s3+s", "-s6+s", "-s9+s", "-s12+s", "-s15+s", "-s20+s", "-s30+s"),
         "chain-fine" to listOf("-s1+s", "-s2+s", "-s3+s", "-s4+s", "-s5+s", "-s6+s", "-s7+s", "-s8+s"),
         "oob-rec-split" to listOf("-o1", "-d1", "-r1+s", "-s1+s", "-d3+s"),
+        // Фейк-пакет с подменой SNI (-n), случайным содержимым (-Q rand) или TCP MD5 (-S, только Linux/Android;
+        // на части ядер Android выключен). Значения подобраны по README ByeDPI и в сетях операторов не проверялись:
+        // решает автоподбор на устройстве.
+        "fake-sni+disorder" to listOf("-f-1", "-t", "8", "-n", "www.iana.org", "-d1+s"),
+        "fake-rand+disorder" to listOf("-f-1", "-t", "8", "-Q", "rand", "-d1+s"),
+        "fake-md5+disorder" to listOf("-f-1", "-S", "-d1+s"),
+        "chain-fake-sni" to listOf("-f-1", "-t", "8", "-n", "www.iana.org", "-s1+s", "-s3+s", "-s6+s", "-s9+s", "-s12+s", "-s15+s", "-s20+s", "-s30+s"),
         "oob-sack" to listOf("-s1", "-q1", "-Y", "-f-1", "-r1+s"),
         // Только разделение TLS-записи по SNI, без трюков с TCP: самый мягкий вариант.
         "tlsrec" to listOf("-r1+s"),

@@ -67,7 +67,9 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(supported('none', 'darwin'));
     assert.strictEqual(supported('raw:-f-1 -t 8 -d1', 'darwin'), false);
     assert.strictEqual(supported('raw:-d1 -s1+s -a1', 'darwin'), true);
-    assert(config.strategies.every((n) => supported(n, 'linux') && supported(n, 'win32')));
+    assert(config.strategies.every((n) => supported(n, 'linux')));
+    assert.strictEqual(supported('fake-md5+disorder', 'win32'), false);
+    assert(config.strategies.filter((n) => n !== 'fake-md5+disorder').every((n) => supported(n, 'win32')));
     assert(config.strategies.filter((n) => supported(n, 'darwin')).length >= 15, 'на macOS остаётся достаточно вариантов');
   });
 
