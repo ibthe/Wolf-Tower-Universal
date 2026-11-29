@@ -117,7 +117,17 @@ object Settings {
     }
 
     /** Стратегия zapret tpws (имя из TpwsArgs). Общая для всех сервисов: tpws не делит трафик по доменам. */
-    fun tpwsStrategy(ctx: Context): String = prefs(ctx).getString("tpws_strategy", TpwsArgs.DEFAULT) ?: TpwsArgs.DEFAULT
+    fun tpwsStrategy(ctx: Context): String {
+        val raw = prefs(ctx).getString("tpws_strategy", TpwsArgs.DEFAULT) ?: TpwsArgs.DEFAULT
+        // Миграция старых имён: прежние обычные split-any варианты больше не запускаются автоматически.
+        val migrated = when (raw) {
+            "split1" -> "tls-split1"
+            "split1+disorder" -> "tls-split1-disorder"
+            else -> raw.takeIf { it in TpwsArgs.names || it in TpwsArgs.experimentalNames } ?: TpwsArgs.DEFAULT
+        }
+        if (migrated != raw) prefs(ctx).edit().putString("tpws_strategy", migrated).apply()
+        return migrated
+    }
 
     fun setTpwsStrategy(ctx: Context, name: String) {
         prefs(ctx).edit().putString("tpws_strategy", name).apply()
