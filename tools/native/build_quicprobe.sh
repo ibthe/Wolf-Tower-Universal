@@ -9,6 +9,6 @@ mkdir -p "$OUT"
 cd "$SRC"
 export CGO_ENABLED=1 GOOS=android GOARCH="$GOARCH" CC
 [ -n "$GOARM" ] && export GOARM
-go mod download
+go mod tidy -compat=1.23
 go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$OUT/libquicprobe.so" .
 verify_elf "$OUT/libquicprobe.so"
