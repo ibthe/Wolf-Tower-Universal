@@ -65,7 +65,7 @@ class DpiVpnService : VpnService() {
     private var activeEngine = Engines.BYEDPI
     private var shim: DohSocksShim? = null
 
-    /** Отдельные ByeDPI для сервисов без SNI (WhatsApp) при нескольких включённых сервисах: порт и процесс по id сервиса. */
+    /** Отдельные TCP ByeDPI outbounds для сервисов без SNI (WhatsApp), маршрутизируемые sing-box по доменам. */
     private val extraPorts = HashMap<String, Int>()
     private val extraProcs = HashMap<String, ByeDpiProcess>()
     private var executor: ScheduledExecutorService? = null
@@ -268,8 +268,8 @@ class DpiVpnService : VpnService() {
     }
 
     /**
-     * Сервисы с match_all (WhatsApp), которым нужен отдельный ByeDPI без фильтра по SNI: только когда включено несколько
-     * сервисов и работает DoH-переходник (он знает имя домена до подключения). Один такой сервис работает как раньше.
+     * Сервисы с match_all (WhatsApp) получают отдельный ByeDPI outbound, если одновременно включено несколько сервисов.
+     * sing-box выбирает его по домену до передачи TCP-соединения; при одном сервисе фильтр не нужен.
      */
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
         if (activeEngine != Engines.BYEDPI) return emptyList()
