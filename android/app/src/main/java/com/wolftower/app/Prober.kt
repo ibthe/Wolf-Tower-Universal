@@ -8,8 +8,8 @@ import java.net.SocketTimeoutException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-/** Итог одной пробы: успех, задержка до готового TLS (мс) и скорость чтения страницы (КБ/с). */
-data class ProbeResult(val ok: Boolean, val latencyMs: Int = 0, val kbps: Int = 0)
+/** Результат пробы с этапом отказа; detail содержит только тип ошибки, без сетевого содержимого. */
+data class ProbeResult(val ok: Boolean, val latencyMs: Int = 0, val kbps: Int = 0, val stage: String = "UNKNOWN", val detail: String = "")
 
 /** Проверка доступности сайта через локальный SOCKS5 ByeDPI. */
 object Prober {
@@ -41,10 +41,12 @@ object Prober {
     ): ProbeResult {
         var raw: Socket? = null
         val t0 = System.nanoTime()
+        var stage = "SOCKS_CONNECT"
         return try {
             raw = Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
             raw.connect(InetSocketAddress.createUnresolved(host, 443), timeoutMs)
             raw.soTimeout = timeoutMs
+            stage = "TLS_HANDSHAKE"
             val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
                 .createSocket(raw, host, 443, true) as SSLSocket
             val params = ssl.sslParameters
@@ -54,6 +56,7 @@ object Prober {
             ssl.startHandshake()
             val latencyMs = ((System.nanoTime() - t0) / 1_000_000).toInt()
 
+            stage = "HTTP_REQUEST"
             val out = ssl.outputStream
             out.write(
                 ("GET / HTTP/1.1\r\nHost: $host\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\n" +
@@ -90,9 +93,9 @@ object Prober {
             if (result == null && eof) result = responseState(response.toByteArray(), minBytes, eof = true)
             val ok = result == true
             val readMs = maxOf(1L, (System.nanoTime() - startNs) / 1_000_000)
-            ProbeResult(ok, latencyMs, if (ok) (total * 1000L / readMs / 1024).toInt() else 0)
-        } catch (_: Exception) {
-            ProbeResult(false)
+            ProbeResult(ok, latencyMs, if (ok) (total * 1000L / readMs / 1024).toInt() else 0, if (ok) "OK" else "HTTP_RESPONSE", if (ok) "" else "HTTP status/body incomplete or below threshold")
+        } catch (e: Exception) {
+            ProbeResult(false, stage = stage, detail = e.javaClass.simpleName)
         } finally {
             try {
                 raw?.close()
