@@ -20,10 +20,13 @@ object TpwsAutoProbe {
 
     @Volatile private var cancelled = false
     @Volatile private var process: Process? = null
+    private val completionLock = Any()
 
     fun cancel() {
-        cancelled = true
-        runCatching { process?.destroy() }
+        synchronized(completionLock) {
+            cancelled = true
+            runCatching { process?.destroy() }
+        }
     }
 
     fun start(ctx: Context, profiles: List<Profile>) {
@@ -104,11 +107,17 @@ object TpwsAutoProbe {
             state.value = TpwsProbeState(done = true, report = trf("tpws: ни одна безопасная TLS/HTTP-стратегия не прошла проверку (0/{0}). Проверьте сеть, DNS и доступность тестовых узлов.", total))
             return
         }
-        Settings.setTpwsStrategy(ctx, best.first)
-        state.value = TpwsProbeState(
-            done = true,
-            report = trf("tpws: выбрана {0} ({1}/{2} проверок, средняя задержка {3} мс). Проверялись только распознанные HTTP/TLS-подключения. Не проверены Noise, UDP, QUIC и звонки WhatsApp.", best.first, best.second.first, total, best.second.second)
-        )
+        synchronized(completionLock) {
+            if (cancelled) {
+                state.value = TpwsProbeState(done = true, report = tr("Подбор tpws отменён; настройки не изменены"))
+                return
+            }
+            Settings.setTpwsStrategy(ctx, best.first)
+            state.value = TpwsProbeState(
+                done = true,
+                report = trf("tpws: выбрана {0} ({1}/{2} проверок, средняя задержка {3} мс). Проверялись только распознанные HTTP/TLS-подключения. Не проверены Noise, UDP, QUIC и звонки WhatsApp.", best.first, best.second.first, total, best.second.second)
+            )
+        }
     }
 
     private fun waitPort(port: Int, proc: Process): Boolean {
