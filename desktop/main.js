@@ -63,7 +63,6 @@ function snapshot() {
     license: {
       text: license.describe(st),
       licensed: st.kind === 'licensed',
-      deviceId: license.deviceId,
       plan: st.kind === 'licensed' ? st.plan : null,
       until: st.kind === 'licensed' ? st.until : null,
       untilMs: st.kind === 'licensed' ? st.untilMs : null,
@@ -291,11 +290,6 @@ ipcMain.handle('profile:enabled', (_e, id, on) => {
   return true;
 });
 ipcMain.handle('protection:toggle', () => toggleProtection());
-ipcMain.handle('license:activate', async (_e, key) => {
-  const err = await license.activate(key);
-  pushState();
-  return err;
-});
 ipcMain.handle('probe:start', () => runProbe());
 ipcMain.handle('probe:cancel', () => {
   probeCancel = true;
@@ -309,7 +303,6 @@ ipcMain.handle('lang:set', (_e, code) => {
   pushState();
   return true;
 });
-ipcMain.handle('paste', () => clipboard.readText());
 ipcMain.handle('licenses:get', () => {
   try {
     return fs.readFileSync(path.join(resourcesDir, 'third_party_licenses.txt'), 'utf8');
