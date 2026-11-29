@@ -24,7 +24,7 @@ object ServiceDiagnostics {
             val report = try { buildString {
                 appendLine("TRANSPORT PROBES")
                 appendLine("SOCKS endpoint: 127.0.0.1:$port")
-                for (result in UdpProtocolProbes.runAll("127.0.0.1", port)) {
+                for (result in UdpProtocolProbes.runAll(ctx, "127.0.0.1", port)) {
                     appendLine("- ${result.name}: ${result.state} (${result.durationMs} ms) — ${result.detail}")
                 }
                 appendLine()
@@ -61,7 +61,7 @@ object ServiceDiagnostics {
                 }
                 appendLine()
                 appendLine("QUIC")
-                appendLine("NOT_RUN: no QUIC v1 client is integrated. UDP relay and STUN success are not QUIC proof.")
+                appendLine("QUIC is tested with a QUIC v1 client over the same SOCKS5 UDP ASSOCIATE relay; PASS requires a completed QUIC v1/TLS handshake.")
                 appendLine("No credentials, message contents, account identifiers or full URLs are recorded.")
             } } catch (t: Throwable) {
                 "Диагностика завершилась ошибкой: ${t.javaClass.simpleName}: ${t.message}"
