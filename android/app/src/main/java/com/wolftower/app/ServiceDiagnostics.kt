@@ -21,7 +21,7 @@ object ServiceDiagnostics {
         }
         state.value = ServiceDiagnosticsState(running = true, report = "Проверка транспортов и сервисов…")
         thread(isDaemon = true, name = "transport-diagnostics") {
-            val report = buildString {
+            val report = try { buildString {
                 appendLine("TRANSPORT PROBES")
                 appendLine("SOCKS endpoint: 127.0.0.1:$port")
                 for (result in UdpProtocolProbes.runAll("127.0.0.1", port)) {
@@ -63,6 +63,8 @@ object ServiceDiagnostics {
                 appendLine("QUIC")
                 appendLine("NOT_RUN: no QUIC v1 client is integrated. UDP relay and STUN success are not QUIC proof.")
                 appendLine("No credentials, message contents, account identifiers or full URLs are recorded.")
+            } } catch (t: Throwable) {
+                "Диагностика завершилась ошибкой: ${t.javaClass.simpleName}: ${t.message}"
             }
             state.value = doneReport(report)
         }
