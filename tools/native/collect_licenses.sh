@@ -15,5 +15,8 @@ pick() { # каталог-исходников файл-назначения
 }
 pick "$NATIVE_SRC/zapret"   zapret-LICENSE.txt
 pick "$NATIVE_SRC/sing-box" sing-box-LICENSE.txt
+QUIC_MOD="$(go env GOPATH)/pkg/mod/github.com/quic-go/quic-go@v0.50.1"
+[ -f "$QUIC_MOD/LICENSE" ] || { echo "::error::quic-go MIT license not found at $QUIC_MOD" >&2; exit 1; }
+cp "$QUIC_MOD/LICENSE" "$OUT/quic-go-LICENSE.txt"
 cp "$NATIVE_SRC/NATIVE_VERSIONS.txt" "$OUT/NATIVE_VERSIONS.txt"
 ls -l "$OUT"
