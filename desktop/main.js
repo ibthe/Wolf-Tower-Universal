@@ -27,7 +27,6 @@ let quitting = false;
 let busy = false;
 let probeCancel = false;
 let probe = { running: false, done: false, progress: '', report: '', scores: {} };
-let clockTimer = null;
 const logs = [];
 
 const enabledIds = () => enabledOf(config, store);
@@ -321,8 +320,6 @@ ipcMain.handle('licenses:get', () => {
 ipcMain.handle('diag:copy', () => {
   const text = buildReport({
     version: app.getVersion(),
-    license: license.describe(),
-    deviceId: license.deviceId,
     config,
     enabled: enabledIds(),
     strategyFor,
