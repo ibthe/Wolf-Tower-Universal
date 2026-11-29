@@ -43,6 +43,7 @@ object ServiceDiagnostics {
                     }
                     val ok = results.count { it.second.ok }
                     appendLine("  HTTPS/TLS/HTTP hosts: $ok/${results.size}")
+                    appendLine(if (profile.blockQuic) "  QUIC policy: BLOCKED_BY_POLICY for this service's configured domains (TCP fallback intended)" else "  QUIC policy: not blocked by profile; generic QUIC handshake does not prove this service's playback")
                     for ((host, result) in results) {
                         appendLine("  - $host: ${if (result.ok) "PASS" else "FAIL"}; stage=${result.stage}; latency=${result.latencyMs}ms; error=${result.detail}")
                     }
