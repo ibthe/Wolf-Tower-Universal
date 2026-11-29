@@ -150,29 +150,7 @@ class License {
 
   /** kind: licensed | not_activated | expired | tampered */
   status() {
-    // Wolf Tower is distributed as a free, keyless application.
     return { kind: 'licensed', until: null, plan: 'free', untilMs: null };
-
-    const now = this.now();
-    const lastSeen = this.store.get('last_seen', 0);
-    const tampered = lastSeen > 0 && now < lastSeen - CLOCK_TOLERANCE_LOCAL;
-    if (!tampered && now > lastSeen) this.store.set('last_seen', now);
-    if (this.violation()) return { kind: 'tampered' };
-
-    let expired = false;
-    const stored = this.store.get('license_key', null);
-    if (stored) {
-      const r = this.verifyKey(stored);
-      if (r.ok) {
-        if (r.untilMs === null) return { kind: 'licensed', until: null, plan: r.plan, untilMs: null };
-        if (!tampered) {
-          if (now < r.untilMs) return { kind: 'licensed', until: r.untilText, plan: r.plan, untilMs: r.untilMs };
-          expired = true;
-        }
-      }
-    }
-    if (tampered) return { kind: 'tampered' };
-    return { kind: expired ? 'expired' : 'not_activated' };
   }
 
   canRun() {
