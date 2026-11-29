@@ -33,7 +33,6 @@ class DpiVpnService : VpnService() {
 
         val running = MutableStateFlow(false)
         @Volatile var diagnosticSocksPort: Int = 0
-            private set
         val log = MutableStateFlow<List<String>>(emptyList())
 
         fun appendLog(s: String) {
