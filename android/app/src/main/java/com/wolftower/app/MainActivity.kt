@@ -68,7 +68,7 @@ private fun strategyLabel(s: String): String = when {
 }
 
 class MainActivity : ComponentActivity() {
-    /** Увеличивается при возврате в приложение: обновляем статусы (батарея, лицензия). */
+    /** Увеличивается при возврате в приложение: обновляем состояние батареи и сети. */
     private val resumeTick = mutableStateOf(0)
 
     override fun onResume() {
@@ -125,7 +125,7 @@ class MainActivity : ComponentActivity() {
             ActivityResultContracts.RequestPermission()
         ) { }
 
-        // При открытии: просим разрешение на уведомления (один раз) и сверяем часы с сетью
+        // При открытии: просим разрешение на уведомления (один раз)
         LaunchedEffect(Unit) {
             if (Build.VERSION.SDK_INT >= 33 && !Settings.notifAsked(ctx) &&
                 ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) !=
