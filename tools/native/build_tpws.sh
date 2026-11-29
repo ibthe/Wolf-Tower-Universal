@@ -15,7 +15,9 @@ cd "$SRC"
 # Исходники tpws лежат плоско в каталоге (*.c). Сборка повторяет штатный Makefile zapret: gnu99, -Os, zlib.
 mapfile -t SRCS < <(ls ./*.c)
 echo "tpws: ${#SRCS[@]} файлов, ABI=$ABI, API=$API"
-"$CC" -std=gnu99 -Os -D_GNU_SOURCE -Wno-address-of-packed-member -fPIE -pie \
-  "${SRCS[@]}" -o "$OUT/libtpws.so" -lz
+# -llog: в Android-сборке params.c пишет в logcat через __android_log_print (без неё линкер падает).
+# _GNU_SOURCE tpws определяет сам в каждом .c, поэтому флагом его не задаём.
+"$CC" -std=gnu99 -Os -Wno-address-of-packed-member -fPIE -pie \
+  "${SRCS[@]}" -o "$OUT/libtpws.so" -lz -llog
 "$STRIP" "$OUT/libtpws.so"
 verify_elf "$OUT/libtpws.so"
