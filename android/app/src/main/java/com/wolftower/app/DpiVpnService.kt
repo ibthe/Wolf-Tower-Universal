@@ -32,6 +32,8 @@ class DpiVpnService : VpnService() {
         private const val HEAL_COOLDOWN_MS = 30L * 60 * 1000
 
         val running = MutableStateFlow(false)
+        @Volatile var diagnosticSocksPort: Int = 0
+            private set
         val log = MutableStateFlow<List<String>>(emptyList())
 
         fun appendLog(s: String) {
@@ -124,6 +126,7 @@ class DpiVpnService : VpnService() {
         val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine) && !tcpOnlyEngine
         sessionOverrides.clear()
         socksPort = Ports.free()
+        diagnosticSocksPort = socksPort
         byePort = if (tcpOnlyEngine || doh) Ports.free() else socksPort
 
         if (engine == Engines.BYEDPI) {
@@ -480,6 +483,7 @@ class DpiVpnService : VpnService() {
         }
         runCatching { tun?.close() }
         tun = null
+        diagnosticSocksPort = 0
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         if (running.value) appendLog("Остановлено")
         setRunning(false)
