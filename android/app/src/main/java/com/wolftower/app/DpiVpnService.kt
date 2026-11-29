@@ -54,6 +54,10 @@ class DpiVpnService : VpnService() {
     @Volatile
     private var altProc: LocalProcess? = null
 
+    /** sing-box UDP-aware gateway in front of a TCP-only ByeDPI/tpws process. */
+    @Volatile
+    private var transportRouter: LocalProcess? = null
+
     /** Способ обхода текущего сеанса: берётся один раз при запуске и не меняется, пока защита работает. */
     @Volatile
     private var activeEngine = Engines.BYEDPI
@@ -114,11 +118,13 @@ class DpiVpnService : VpnService() {
         goForeground()
         appendLog("Способ обхода: ${Engines.label(engine)}")
 
-        // У sing-box свой DoH внутри конфигурации, переходник нужен только перед ByeDPI и tpws.
-        val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine)
+        // Для ByeDPI/tpws sing-box становится единым UDP-aware входом: TCP уходит в локальный TCP-прокси,
+        // UDP — в отдельный direct/WARP outbound. Старый DoH SOCKS shim в этой схеме не используется.
+        val tcpOnlyEngine = engine == Engines.BYEDPI || engine == Engines.TPWS
+        val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine) && !tcpOnlyEngine
         sessionOverrides.clear()
         socksPort = Ports.free()
-        byePort = if (doh) Ports.free() else socksPort
+        byePort = if (tcpOnlyEngine || doh) Ports.free() else socksPort
 
         if (engine == Engines.BYEDPI) {
             val proc = ByeDpiProcess(this)
@@ -127,9 +133,24 @@ class DpiVpnService : VpnService() {
                 return
             }
             synchronized(lock) { byeDpi = proc }
+        } else if (engine == Engines.TPWS) {
+            if (!startAltEngine(engine, byePort)) {
+                fail(tr("tpws не запустился"))
+                return
+            }
         } else if (!startAltEngine(engine, byePort)) {
             fail(tr("Способ обхода не запустился"))
             return
+        }
+
+        if (tcpOnlyEngine) {
+            val router = LocalProcess("sing-box-transport-router")
+            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, byePort, engine, router, ::appendLog)) {
+                fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
+                return
+            }
+            transportRouter = router
+            appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box")
         }
 
         val routes = ArrayList<ShimRoute>()
@@ -449,6 +470,8 @@ class DpiVpnService : VpnService() {
         synchronized(lock) {
             runCatching { byeDpi?.stop() }
             byeDpi = null
+            runCatching { transportRouter?.stop() }
+            transportRouter = null
             runCatching { altProc?.stop() }
             altProc = null
             for (ep in extraProcs.values) runCatching { ep.stop() }
