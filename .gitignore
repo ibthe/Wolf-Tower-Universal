@@ -9,3 +9,9 @@ local.properties
 *.pem
 private_key*
 tools/license/private*
+
+# Нативные движки собирает CI (tools/native): исходники, результаты и скачанные артефакты не коммитим
+.native-src/
+native-out/
+android/app/src/main/jniLibs/
+android/app/src/main/assets/native_licenses/

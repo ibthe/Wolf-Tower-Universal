@@ -4,7 +4,61 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Нативные движки (zapret tpws и sing-box) собираются отдельно под каждый ABI и кладутся в jniLibs как
+  # libtpws.so / libsingbox.so. Версии закреплены в tools/native/versions.env. Если шаг падает, сборка APK
+  # тоже падает: иначе APK молча выходил бы только с ByeDPI.
+  native:
+    name: Native engines (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install NDK
+        run: |
+          SDKM=$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "ndk;26.1.10909125"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.1.10909125" >> "$GITHUB_ENV"
+
+      - name: Fetch sources (pinned tags)
+        run: bash tools/native/fetch_sources.sh
+
+      # Версию Go берём из go.mod самого sing-box, чтобы не гадать
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .native-src/sing-box/go.mod
+          cache-dependency-path: .native-src/sing-box/go.sum
+
+      - name: Build zapret tpws
+        run: bash tools/native/build_tpws.sh "${{ matrix.abi }}"
+
+      - name: Build sing-box
+        run: bash tools/native/build_singbox.sh "${{ matrix.abi }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jni-${{ matrix.abi }}
+          path: native-out/jniLibs
+          if-no-files-found: error
+
+      # Тексты лицензий и версии кладём в assets APK (sing-box распространяется по GPL-3.0)
+      - name: Collect licenses
+        if: matrix.abi == 'arm64-v8a'
+        run: bash tools/native/collect_licenses.sh
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.abi == 'arm64-v8a'
+        with:
+          name: native-licenses
+          path: native-out/licenses
+          if-no-files-found: error
+
   build:
+    needs: native
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,8 +99,38 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Download native engines
+        uses: actions/download-artifact@v4
+        with:
+          pattern: jni-*
+          merge-multiple: true
+          path: android/app/src/main/jniLibs
+
+      - name: Download native licenses
+        uses: actions/download-artifact@v4
+        with:
+          name: native-licenses
+          path: android/app/src/main/assets/native_licenses
+
+      - name: Check native engines are in place
+        run: |
+          find android/app/src/main/jniLibs -type f | sort
+          test "$(find android/app/src/main/jniLibs -type f -name '*.so' | wc -l)" -eq 6
+
       - name: Build debug APK
         run: gradle -p android assembleDebug
+
+      # Страховка от возврата к «только ByeDPI»: все три движка обязаны быть внутри APK
+      - name: Verify engines are packaged in the APK
+        run: |
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
+          LIST=$(unzip -l "$APK")
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            for lib in libciadpi libtpws libsingbox; do
+              grep -q "lib/$abi/$lib.so" <<< "$LIST" || { echo "::error::$lib.so ($abi) нет в $APK"; exit 1; }
+            done
+          done
+          echo "Все движки на месте"
 
       - name: Build release APK (only with signing key)
         run: |
@@ -54,5 +138,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wolf-tower-apk
+          name: wolf-tower-u-apk
           path: android/app/build/outputs/apk/**/*.apk
