@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
         val running by DpiVpnService.running.collectAsState()
         val log by DpiVpnService.log.collectAsState()
         val probe by AutoProbe.state.collectAsState()
+        val tpwsProbe by TpwsAutoProbe.state.collectAsState()
         val tick = resumeTick.value
         val chosenProfiles = profiles.filter { it.id in enabled }
         val chosenNames = chosenProfiles.joinToString(tr(" и ")) { it.name }
@@ -145,6 +146,9 @@ class MainActivity : ComponentActivity() {
         // После автоподбора подтягиваем выбранные стратегии в интерфейс
         LaunchedEffect(probe.done) {
             if (probe.done) strategies = loadStrategies()
+        }
+        LaunchedEffect(tpwsProbe.done) {
+            if (tpwsProbe.done) tpwsName = Settings.tpwsStrategy(ctx)
         }
         // Лог прокручивается к последней строке
         LaunchedEffect(log.size, logOpen) {
@@ -282,9 +286,32 @@ class MainActivity : ComponentActivity() {
                             enabled = !running && !probe.running && chosenProfiles.isNotEmpty() && engine == Engines.BYEDPI,
                             onClick = { AutoProbe.start(ctx.applicationContext, chosenProfiles, config.strategies) },
                         )
-                        if (engine != Engines.BYEDPI) {
+                        if (engine == Engines.TPWS) {
+                            WtButton(
+                                text = tr("Подобрать стратегию tpws"),
+                                primary = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !running && !probe.running && !tpwsProbe.running && chosenProfiles.isNotEmpty(),
+                                onClick = { TpwsAutoProbe.start(ctx.applicationContext, chosenProfiles) },
+                            )
                             Text(
-                                tr("Автоподбор работает только со способом ByeDPI. Для выбранного способа стратегия задаётся в «Дополнительно»."),
+                                tr("Проверяются только безопасные HTTP/TLS-стратегии tpws. UDP, QUIC и звонки WhatsApp через tpws не поддерживаются."),
+                                color = WT.Amber,
+                                fontSize = 12.sp,
+                            )
+                            if (tpwsProbe.running) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth(), color = WT.Accent, trackColor = WT.SurfaceHigh)
+                                Text(tpwsProbe.progress, color = WT.TextDim, fontSize = 12.sp)
+                                WtButton(text = tr("Отмена"), primary = false, onClick = { TpwsAutoProbe.cancel() })
+                            }
+                            if (tpwsProbe.report.isNotEmpty()) {
+                                Text(tr("Результат подбора tpws"), color = WT.Text, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                                Text(tpwsProbe.report, color = WT.TextDim, fontSize = 12.sp)
+                            }
+                        }
+                        if (engine != Engines.BYEDPI && engine != Engines.TPWS) {
+                            Text(
+                                tr("Для выбранного способа стратегия задаётся в «Дополнительно»."),
                                 color = WT.TextDim,
                                 fontSize = 12.sp,
                             )
@@ -389,6 +416,24 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
                                     }
+                                    Text(tr("Экспериментальные стратегии — затрагивают неизвестные TCP-протоколы; возможны сбои. Не подбираются автоматически."), color = WT.Amber, fontSize = 12.sp)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        TpwsArgs.experimentalNames.forEach { n ->
+                                            WtChip(
+                                                text = n,
+                                                selected = n == tpwsName,
+                                                enabled = !running,
+                                                onClick = {
+                                                    Settings.setTpwsStrategy(ctx, n)
+                                                    tpwsName = n
+                                                },
+                                            )
+                                        }
+                                    }
+                                    Text(tr("tpws обрабатывает TCP. UDP, QUIC и звонки WhatsApp через этот движок не поддерживаются."), color = WT.Amber, fontSize = 12.sp)
                                 }
                                 if (Engines.isSingBox(engine)) {
                                     Text(tr("DNS для sing-box"), color = WT.TextDim, fontSize = 12.sp)
