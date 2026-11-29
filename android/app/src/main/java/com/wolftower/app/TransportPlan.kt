@@ -21,6 +21,7 @@ data class TransportPlan(
     val blockQuic: Boolean = false,
 ) {
     fun validate(): List<String> = buildList {
+        if (udp == OutboundKind.NONE) add("UDP outbound is not configured")
         if (udp == OutboundKind.BYEDPI || udp == OutboundKind.TPWS || udp == OutboundKind.SYSTEM_PROXY) {
             add("UDP cannot use a TCP-only outbound: $udp")
         }
