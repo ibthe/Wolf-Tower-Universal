@@ -115,7 +115,7 @@ object SingBoxConfig {
         val extraOutbounds = serviceRoutes.map { (id, _, port) ->
             obj("type" to "socks", "tag" to "tcp-proxy-$id", "server" to "127.0.0.1", "server_port" to port, "version" to "5")
         }
-        val outbounds = arr(tcpOutbound, *extraOutbounds.toTypedArray(), obj("type" to "direct", "tag" to "udp-direct"))
+        val outbounds = arr(*((listOf(tcpOutbound) + extraOutbounds + obj("type" to "direct", "tag" to "udp-direct")).toTypedArray()))
         val endpoints = JSONArray()
         var udpTag = "udp-direct"
         if (udpViaWarp) {
