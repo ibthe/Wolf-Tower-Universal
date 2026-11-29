@@ -39,6 +39,9 @@ jobs:
       - name: Build sing-box
         run: bash tools/native/build_singbox.sh "${{ matrix.abi }}"
 
+      - name: Build QUIC v1 probe
+        run: bash tools/native/build_quicprobe.sh "${{ matrix.abi }}"
+
       - uses: actions/upload-artifact@v4
         with:
           name: jni-${{ matrix.abi }}
@@ -115,7 +118,7 @@ jobs:
       - name: Check native engines are in place
         run: |
           find android/app/src/main/jniLibs -type f | sort
-          test "$(find android/app/src/main/jniLibs -type f -name '*.so' | wc -l)" -eq 6
+          test "$(find android/app/src/main/jniLibs -type f -name '*.so' | wc -l)" -eq 9
 
       - name: Build debug APK
         run: gradle -p android assembleDebug
@@ -126,7 +129,7 @@ jobs:
           APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -1)
           LIST=$(unzip -l "$APK")
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            for lib in libciadpi libtpws libsingbox; do
+            for lib in libciadpi libtpws libsingbox libquicprobe; do
               grep -q "lib/$abi/$lib.so" <<< "$LIST" || { echo "::error::$lib.so ($abi) нет в $APK"; exit 1; }
             done
           done
