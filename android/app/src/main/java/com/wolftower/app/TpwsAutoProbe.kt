@@ -57,14 +57,15 @@ object TpwsAutoProbe {
                 if (!NativeBin.available(ctx, NativeBin.TPWS)) {
                     throw IllegalStateException("tpws binary unavailable")
                 }
-                proc = ProcessBuilder(
+                val started = ProcessBuilder(
                     listOf(bin.path, "--socks", "--bind-addr=127.0.0.1", "--port=$port") + TpwsArgs.forName(strategy)
                 ).redirectErrorStream(true).start()
-                process = proc
+                proc = started
+                process = started
                 thread(isDaemon = true) {
-                    runCatching { proc.inputStream.bufferedReader().useLines { lines -> lines.forEach { DpiVpnService.appendLog("tpws probe: $it") } } }
+                    runCatching { started.inputStream.bufferedReader().useLines { lines -> lines.forEach { DpiVpnService.appendLog("tpws probe: $it") } } }
                 }
-                if (!waitPort(port, proc)) throw IllegalStateException("tpws SOCKS listener did not start")
+                if (!waitPort(port, started)) throw IllegalStateException("tpws SOCKS listener did not start")
                 val hosts = profiles.flatMap { p -> p.probeHosts.map { Triple(it, p.probeMinBytes, p.probeBudgetMs) } }
                 val pool = Executors.newFixedThreadPool(4)
                 try {
@@ -98,7 +99,7 @@ object TpwsAutoProbe {
             return
         }
         val total = profiles.sumOf { it.probeHosts.size }
-        val best = results.maxWithOrNull(compareBy<Pair<String, Pair<Int, Long>>> { it.second.first }.thenByDescending { -it.second.second })
+        val best = results.maxWithOrNull(compareBy<Pair<String, Pair<Int, Long>>> { it.second.first }.thenBy { -it.second.second })
         if (best == null || best.second.first == 0) {
             state.value = TpwsProbeState(done = true, report = trf("tpws: ни одна безопасная TLS/HTTP-стратегия не прошла проверку (0/{0}). Проверьте сеть, DNS и доступность тестовых узлов.", total))
             return
