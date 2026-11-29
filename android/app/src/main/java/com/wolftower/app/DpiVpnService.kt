@@ -197,7 +197,6 @@ class DpiVpnService : VpnService() {
         val ex = Executors.newSingleThreadScheduledExecutor()
         executor = ex
         ex.scheduleWithFixedDelay(safe { healthCheck() }, 3, 10, TimeUnit.MINUTES)
-        ex.scheduleWithFixedDelay(safe { timeCheck() }, 30, 30, TimeUnit.MINUTES)
         registerNetworkWatcher()
     }
 
