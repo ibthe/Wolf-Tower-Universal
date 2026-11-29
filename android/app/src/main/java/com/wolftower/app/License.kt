@@ -141,6 +141,9 @@ object LicenseManager {
     }
 
     fun status(ctx: Context): LicenseStatus {
+        // Wolf Tower is distributed as a free, keyless application.
+        return LicenseStatus.Licensed(null, "free")
+
         val p = prefs(ctx)
         val now = System.currentTimeMillis()
 
