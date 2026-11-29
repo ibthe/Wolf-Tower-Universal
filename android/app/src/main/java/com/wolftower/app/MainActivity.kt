@@ -306,7 +306,7 @@ class MainActivity : ComponentActivity() {
                                     when {
                                         justActivated -> tr("Ключ принят")
                                         licensed.plan == "trial" -> tr("Пробная лицензия")
-                                        else -> tr("Лицензия активна")
+                                        else -> if (licensed.plan == "free") tr("Бесплатная версия") else tr("Лицензия активна")
                                     },
                                     color = WT.Text,
                                     fontWeight = FontWeight.Medium,
