@@ -1,6 +1,6 @@
 # UDP transport architecture and protocol diagnostics
 
-Status: architecture decision / implementation plan
+Status: implementation in progress; Android split-route and protocol probes added, hardware validation pending
 Date: 2026-11-30
 Repository: ibthe/Wolf-Tower-Universal
 
@@ -155,3 +155,19 @@ Probe outcome vocabulary: `PASS`, `FAIL`, `UNSUPPORTED`, `NOT_RUN`, `INCONCLUSIV
 - PAC format overview: https://developer.mozilla.org/en-US/docs/Web/HTTP/Proxy_servers_and_tunneling/Proxy_Auto-Configuration_PAC_file
 - Apple Network Extension: https://developer.apple.com/documentation/networkextension
 - Windows Wintun: https://www.wintun.net/
+
+
+## 10. Implemented in repository (2026-11-30)
+
+- Added `TransportPlan.kt`: shared transport/outbound/state model and validation that rejects assigning UDP to ByeDPI, tpws or system PAC.
+- Added unit tests for TCP/UDP route compatibility.
+- Android ByeDPI and tpws now start behind a local sing-box mixed inbound. sing-box routes TCP to the selected local TCP-only SOCKS process and UDP to a separate direct UDP outbound. WARP routing is available in the config builder where an account is supplied.
+- The Android router validates its generated configuration with the packaged sing-box binary before starting. If validation/startup fails, VPN startup fails rather than silently reporting a split route.
+- Added RFC 1928 SOCKS5 UDP ASSOCIATE + actual datagram round-trip probe, DNS UDP transaction/question validation, and STUN Binding Success / XOR-MAPPED-ADDRESS validation.
+- Added a small Go/quic-go probe executable built for each Android ABI. It implements a SOCKS5 UDP relay PacketConn and attempts a real QUIC v1 TLS handshake through that relay. A PASS is only emitted after handshake completion.
+- Added per-service HTTPS/TLS reachability checks with explicit limits: WhatsApp Noise and call media, YouTube manifest/media playback, and authenticated Instagram API/media are not claimed as tested by generic host GET probes.
+- Desktop PAC remains UDP unsupported.
+
+### Validation still required
+
+CI must compile the Kotlin sources, build the quic-go probe for all three ABIs, validate the sing-box 1.12.0 router JSON with the actual pinned binary, and package all native binaries. After CI, test on physical Android devices and at least two networks. In particular, validate UDP ASSOCIATE against sing-box mixed inbound, DNS UDP, STUN, QUIC v1, WARP mode, VPN stop/restart, and network handover. Until device tests pass, code/config support is not evidence of carrier-level reachability.
