@@ -48,8 +48,12 @@ object ServiceDiagnostics {
                     }
                     when (profile.id) {
                         "whatsapp" -> {
-                            appendLine("  Noise chat handshake: NOT_RUN (requires safe service-protocol test; HTTPS is not a chat test)")
-                            appendLine("  Voice/video calls: STUN result is reported separately; ICE/media negotiation is NOT_RUN")
+                            for (host in listOf("g.whatsapp.net", "mmg.whatsapp.net")) {
+                                val tcp = socksTcpConnect(port, host, 443)
+                                appendLine("  $host:443 TCP CONNECT: ${if (tcp) "PASS" else "FAIL"} (Noise handshake itself is not performed)")
+                            }
+                            appendLine("  Noise chat handshake: NOT_RUN (TCP reachability is not a Noise handshake)")
+                            appendLine("  Voice/video calls: generic STUN Binding result is reported above; WhatsApp ICE/TURN/media negotiation is NOT_RUN")
                         }
                         "youtube" -> {
                             appendLine("  YouTube player manifest and media segment: NOT_RUN (host GET probes do not prove playback)")
@@ -68,6 +72,37 @@ object ServiceDiagnostics {
             }
             state.value = doneReport(report)
         }
+    }
+
+    /** Opens only a SOCKS5 TCP CONNECT to a WhatsApp host; it does not send chat or account data. */
+    private fun socksTcpConnect(proxyPort: Int, host: String, targetPort: Int): Boolean = try {
+        java.net.Socket().use { socket ->
+            socket.connect(java.net.InetSocketAddress("127.0.0.1", proxyPort), 4000)
+            socket.soTimeout = 4000
+            val input = java.io.DataInputStream(socket.getInputStream())
+            val output = java.io.DataOutputStream(socket.getOutputStream())
+            output.write(byteArrayOf(5, 1, 0))
+            output.flush()
+            val greeting = ByteArray(2)
+            input.readFully(greeting)
+            if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) return false
+            val name = host.toByteArray(Charsets.US_ASCII)
+            output.write(byteArrayOf(5, 1, 0, 3, name.size.toByte()) + name +
+                byteArrayOf((targetPort ushr 8).toByte(), targetPort.toByte()))
+            output.flush()
+            val reply = ByteArray(4)
+            input.readFully(reply)
+            when (reply[3].toInt() and 255) {
+                1 -> input.readFully(ByteArray(4))
+                4 -> input.readFully(ByteArray(16))
+                3 -> input.readFully(ByteArray(input.readUnsignedByte()))
+                else -> return false
+            }
+            input.readUnsignedShort()
+            reply[1].toInt() == 0
+        }
+    } catch (_: Exception) {
+        false
     }
 
     private fun doneReport(report: String) = ServiceDiagnosticsState(running = false, report = report)
