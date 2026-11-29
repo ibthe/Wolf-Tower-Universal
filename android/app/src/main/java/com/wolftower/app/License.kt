@@ -140,36 +140,7 @@ object LicenseManager {
         }
     }
 
-    fun status(ctx: Context): LicenseStatus {
-        // Wolf Tower is distributed as a free, keyless application.
-        return LicenseStatus.Licensed(null, "free")
-
-        val p = prefs(ctx)
-        val now = System.currentTimeMillis()
-
-        // Защита от отката времени назад
-        val lastSeen = p.getLong("last_seen", 0L)
-        val tampered = lastSeen > 0 && now < lastSeen - CLOCK_TOLERANCE_MS
-        if (!tampered && now > lastSeen) p.edit().putLong("last_seen", now).apply()
-
-        if (violationFlag(ctx)) return LicenseStatus.ClockTampered
-
-        var licenseExpired = false
-        val stored = p.getString("license_key", null)
-        if (stored != null) {
-            val r = verifyKey(ctx, stored)
-            if (r is VerifyResult.Ok) {
-                val until = r.untilMs
-                if (until == null) return LicenseStatus.Licensed(null, r.plan)
-                if (!tampered) {
-                    if (now < until) return LicenseStatus.Licensed(r.untilText, r.plan, until)
-                    licenseExpired = true
-                }
-            }
-        }
-        if (tampered) return LicenseStatus.ClockTampered
-        return if (licenseExpired) LicenseStatus.LicenseExpired else LicenseStatus.NotActivated
-    }
+    fun status(ctx: Context): LicenseStatus = LicenseStatus.Licensed(null, "free")
 
     fun canRun(ctx: Context): Boolean = status(ctx).canRun
 
