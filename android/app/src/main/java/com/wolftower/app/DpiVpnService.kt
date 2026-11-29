@@ -292,8 +292,6 @@ class DpiVpnService : VpnService() {
         }
     }
 
-    /** Сверка часов с сетью: при откате времени ключ деактивируется, защита останавливается. */
-
     private fun probeHealthy(p: Profile): Boolean = p.probeHosts.any { Prober.probe(it, socksPort) }
 
     /**
