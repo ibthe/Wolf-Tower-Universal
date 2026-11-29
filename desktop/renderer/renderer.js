@@ -218,7 +218,7 @@ function render() {
     const left = leftText(S.license.untilMs);
     const soon = typeof S.license.untilMs === 'number' && S.license.untilMs - Date.now() < 7 * 86400000;
     $('licenseChip').classList.toggle('soon', soon);
-    $('licTitle').textContent = justActivated ? tr('Ключ принят') : S.license.plan === 'trial' ? tr('Пробная лицензия') : tr('Лицензия активна');
+    $('licTitle').textContent = justActivated ? tr('Ключ принят') : S.license.plan === 'free' ? tr('Бесплатная версия') : S.license.plan === 'trial' ? tr('Пробная лицензия') : tr('Лицензия активна');
     $('licSub').textContent = left ? trf('Осталось {0}', left) : tr('Бессрочная');
   }
   $('licenseText').textContent = canRun ? '' : S.license.text;
