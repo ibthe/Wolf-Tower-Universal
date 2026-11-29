@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+import android.content.Context
 
 data class ProtocolProbeResult(
     val name: String,
@@ -29,17 +30,60 @@ object UdpProtocolProbes {
     private const val SOCKS_VERSION = 5
     private val random = SecureRandom()
 
-    fun runAll(socksHost: String, socksPort: Int): List<ProtocolProbeResult> = listOf(
+    fun runAll(ctx: Context, socksHost: String, socksPort: Int): List<ProtocolProbeResult> = listOf(
         run("SOCKS5 UDP ASSOCIATE") { socksUdpRoundTrip(socksHost, socksPort) },
         run("DNS over UDP") { dnsUdp(socksHost, socksPort) },
         run("STUN Binding") { stun(socksHost, socksPort) },
-        ProtocolProbeResult(
-            "QUIC v1 handshake",
-            CapabilityState.NOT_RUN,
-            0,
-            "No QUIC client is integrated yet; UDP relay success is not a QUIC handshake.",
-        ),
+        quicHandshake(ctx, socksHost, socksPort),
     )
+
+
+    private fun quicHandshake(ctx: Context, socksHost: String, socksPort: Int): ProtocolProbeResult {
+        val start = System.nanoTime()
+        val bin = NativeBin.file(ctx, NativeBin.QUIC_PROBE)
+        if (!bin.isFile || bin.length() == 0L) {
+            return ProtocolProbeResult("QUIC v1 handshake", CapabilityState.UNSUPPORTED, 0,
+                "QUIC probe executable is not packaged for this ABI.")
+        }
+        val targets = listOf("cloudflare-quic.com:443", "www.google.com:443")
+        val errors = ArrayList<String>()
+        for (target in targets) {
+            var proc: Process? = null
+            try {
+                proc = ProcessBuilder(
+                    bin.absolutePath,
+                    "--socks", "$socksHost:$socksPort",
+                    "--target", target,
+                    "--timeout", "9s",
+                ).redirectErrorStream(true).start()
+                if (!proc.waitFor(11, TimeUnit.SECONDS)) {
+                    proc.destroyForcibly()
+                    errors.add("$target: timeout")
+                    continue
+                }
+                val output = proc.inputStream.bufferedReader().use { it.readText() }.trim().take(240)
+                if (proc.exitValue() == 0 && output.startsWith("PASS QUIC v1 handshake")) {
+                    return ProtocolProbeResult(
+                        "QUIC v1 handshake",
+                        CapabilityState.SUPPORTED_HEALTHY,
+                        TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+                        output,
+                    )
+                }
+                errors.add("$target: ${output.ifBlank { "exit ${proc.exitValue()}" }}")
+            } catch (e: Exception) {
+                errors.add("$target: ${e.javaClass.simpleName}")
+            } finally {
+                runCatching { proc?.destroy() }
+            }
+        }
+        return ProtocolProbeResult(
+            "QUIC v1 handshake",
+            CapabilityState.FAILED,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start),
+            errors.joinToString("; ").take(400),
+        )
+    }
 
     private inline fun run(name: String, action: () -> String): ProtocolProbeResult {
         val start = System.nanoTime()
