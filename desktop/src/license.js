@@ -208,7 +208,7 @@ class License {
   describe(s = this.status()) {
     switch (s.kind) {
       case 'licensed': {
-        const kind = s.plan === 'trial' ? tr('Пробная лицензия') : tr('Лицензия активна');
+        const kind = s.plan === 'free' ? tr('Бесплатная версия') : s.plan === 'trial' ? tr('Пробная лицензия') : tr('Лицензия активна');
         return s.until ? trf('{0} до {1}', kind, s.until) : trf('{0} (бессрочная)', kind);
       }
       case 'not_activated':
