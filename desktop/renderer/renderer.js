@@ -243,28 +243,6 @@ $('advToggle').addEventListener('click', () => {
   render();
 });
 setupCopyButton($('logCopy'), () => logs.join('\n'));
-$('paste').addEventListener('click', async () => {
-  $('keyInput').value = (await window.wt.paste()).trim();
-});
-$('activate').addEventListener('click', async () => {
-  const btn = $('activate');
-  btn.disabled = true;
-  btn.textContent = tr('Проверка…');
-  const err = await window.wt.activate($('keyInput').value);
-  btn.disabled = false;
-  btn.textContent = tr('Активировать');
-  $('licenseMsg').textContent = err || '';
-  if (!err) {
-    $('keyInput').value = '';
-    keyOpen = null;
-    justActivated = true;
-    setTimeout(() => {
-      justActivated = false;
-      render();
-    }, 3000);
-    render();
-  }
-});
 $('rawInput').addEventListener('input', () => {
   rawTouched = true;
   $('rawErr').textContent = '';
