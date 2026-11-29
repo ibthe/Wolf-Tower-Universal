@@ -242,9 +242,9 @@ class DpiVpnService : VpnService() {
     private fun noUdpArgs(): List<String> {
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
-        val dohRequiresUdpBlock = Settings.dohEnabled(this) && !Engines.isSingBox(Engines.current(this))
+        // DoH now lives inside sing-box; the old TCP-only SOCKS shim is not in the Android routed path.
+        val dohRequiresUdpBlock = false
         val blockQuic = dohRequiresUdpBlock || (Settings.blockQuicPref(this) ?: chosen.all { it.blockQuic })
-        if (dohRequiresUdpBlock) appendLog("UDP/QUIC принудительно отключён: DoH SOCKS-переходник не поддерживает UDP ASSOCIATE")
         return if (blockQuic) listOf("-U") else emptyList()
     }
 
