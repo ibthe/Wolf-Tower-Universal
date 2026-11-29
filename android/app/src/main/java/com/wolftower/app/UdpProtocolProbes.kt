@@ -91,13 +91,14 @@ object UdpProtocolProbes {
 
     private fun socksUdpRoundTrip(host: String, port: Int): String = withRelay(host, port) { relay ->
         val id = random.nextInt(65536)
-        val payload = ByteArray(24).also { random.nextBytes(it); it[0] = (id ushr 8).toByte(); it[1] = id.toByte() }
+        val payload = dnsQuery(id, "example.com")
         val packet = encodeUdp(InetAddress.getByName("1.1.1.1"), 53, payload)
         relay.socket.send(DatagramPacket(packet, packet.size, relay.address, relay.port))
-        val response = receive(relay)
-        val decoded = decodeUdp(response)
-        require(decoded.first.port == 53 && decoded.second.size >= 2) { "Invalid SOCKS UDP response frame" }
-        "UDP relay round-trip received ${decoded.second.size} bytes (DNS endpoint response may be arbitrary)"
+        val decoded = decodeUdp(receive(relay))
+        require(decoded.first.port == 53 && decoded.second.size >= 12) { "Invalid SOCKS UDP response frame" }
+        val responseId = ((decoded.second[0].toInt() and 255) shl 8) or (decoded.second[1].toInt() and 255)
+        require(responseId == id) { "SOCKS UDP relay returned a mismatched datagram" }
+        "SOCKS UDP relay returned matching DNS transaction ID $id"
     }
 
     private fun dnsUdp(host: String, port: Int): String = withRelay(host, port) { relay ->
