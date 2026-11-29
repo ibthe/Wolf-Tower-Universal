@@ -300,6 +300,7 @@ object SingBoxRunner {
         val dns = if (Settings.dohEnabled(ctx)) Settings.sbDns(ctx) else "system"
         val chosen = ProfilesRepository.load(ctx).profiles.filter { it.id in Settings.enabledIds(ctx) }
         val blocked = chosen.filter { it.blockQuic }.flatMap { it.domains }
+        val blockQuicForAll = chosen.isNotEmpty() && chosen.all { it.blockQuic }
         val warp = tcpEngine == Engines.SB_WARP
         val account = if (warp) WarpAccount.fromJson(Settings.warpAccount(ctx)) else null
         if (warp && account == null) {
@@ -313,7 +314,7 @@ object SingBoxRunner {
             else -> OutboundKind.SINGBOX_DIRECT
         }
         val udpKind = if (warp) OutboundKind.SINGBOX_WARP else OutboundKind.SINGBOX_DIRECT
-        val plan = TransportPlan.androidTcpUdp(tcpKind, udpKind, OutboundKind.SINGBOX_DIRECT, blocked.isNotEmpty())
+        val plan = TransportPlan.androidTcpUdp(tcpKind, udpKind, OutboundKind.SINGBOX_DIRECT, blockQuicForAll)
         plan.validate().forEach { onLog("Transport plan error: $it") }
         val cfg = SingBoxConfig.tcpUdpRouter(inboundPort, tcpProxyPort, dns, warp, account, blocked, serviceRoutes)
         val dir = File(ctx.filesDir, "singbox-router").apply { mkdirs() }
