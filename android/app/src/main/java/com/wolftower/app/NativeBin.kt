@@ -15,6 +15,7 @@ import kotlin.concurrent.thread
 object NativeBin {
     const val TPWS = "libtpws.so"
     const val SINGBOX = "libsingbox.so"
+    const val QUIC_PROBE = "libquicprobe.so"
 
     fun file(ctx: Context, name: String): File = File(ctx.applicationInfo.nativeLibraryDir, name)
 
