@@ -108,7 +108,6 @@ class MainActivity : ComponentActivity() {
         var batteryOk by remember { mutableStateOf(powerManager.isIgnoringBatteryOptimizations(ctx.packageName)) }
         var netName by remember { mutableStateOf(NetId.describe(ctx)) }
         var crash by remember { mutableStateOf(CrashInfo.read(ctx)) }
-        var status by remember { mutableStateOf(LicenseManager.status(ctx)) }
         var showLicenses by remember { mutableStateOf(false) }
         var advancedOpen by remember { mutableStateOf(false) }
         var logOpen by remember { mutableStateOf(false) }
@@ -119,10 +118,8 @@ class MainActivity : ComponentActivity() {
         val log by DpiVpnService.log.collectAsState()
         val probe by AutoProbe.state.collectAsState()
         val tick = resumeTick.value
-        val canRun = status.canRun
         val chosenProfiles = profiles.filter { it.id in enabled }
         val chosenNames = chosenProfiles.joinToString(tr(" и ")) { it.name }
-        val deviceId = remember { LicenseManager.deviceId(ctx) }
 
         val notifPermission = rememberLauncherForActivityResult(
             ActivityResultContracts.RequestPermission()
@@ -137,14 +134,9 @@ class MainActivity : ComponentActivity() {
                 Settings.setNotifAsked(ctx)
                 notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            thread(isDaemon = true) {
-                LicenseManager.networkCheck(ctx)
-                runOnUiThread { status = LicenseManager.status(ctx) }
-            }
         }
         // Возврат в приложение и смена состояния защиты: обновляем статусы
         LaunchedEffect(tick, running) {
-            status = LicenseManager.status(ctx)
             batteryOk = powerManager.isIgnoringBatteryOptimizations(ctx.packageName)
             netName = NetId.describe(ctx)
             enabled = Settings.enabledIds(ctx)
@@ -158,14 +150,6 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(log.size, logOpen) {
             if (logOpen) logScroll.scrollTo(logScroll.maxValue)
         }
-        // Подпись «Ключ принят» держится пару секунд
-        LaunchedEffect(justActivated) {
-            if (justActivated) {
-                delay(3000)
-                justActivated = false
-            }
-        }
-
         fun startVpn() {
             startService(Intent(ctx, DpiVpnService::class.java).setAction(DpiVpnService.ACTION_START))
         }
@@ -211,25 +195,15 @@ class MainActivity : ComponentActivity() {
                         PowerButton(
                             running = running,
                             busy = busy || probe.running,
-                            enabled = running || (canRun && chosenProfiles.isNotEmpty()),
+                            enabled = running || chosenProfiles.isNotEmpty(),
                             onClick = {
                                 if (running) {
                                     startService(
                                         Intent(ctx, DpiVpnService::class.java).setAction(DpiVpnService.ACTION_STOP)
                                     )
                                 } else {
-                                    busy = true
-                                    thread(isDaemon = true) {
-                                        LicenseManager.networkCheck(ctx)
-                                        runOnUiThread {
-                                            status = LicenseManager.status(ctx)
-                                            busy = false
-                                            if (status.canRun) {
-                                                val prepare = VpnService.prepare(ctx)
-                                                if (prepare != null) vpnPermission.launch(prepare) else startVpn()
-                                            }
-                                        }
-                                    }
+                                    val prepare = VpnService.prepare(ctx)
+                                    if (prepare != null) vpnPermission.launch(prepare) else startVpn()
                                 }
                             },
                         )
@@ -237,7 +211,7 @@ class MainActivity : ComponentActivity() {
                             when {
                                 running -> tr("Защита включена")
                                 probe.running -> tr("Подбор стратегии…")
-                                busy -> tr("Проверка лицензии…")
+                                busy -> tr("Подготовка защиты…")
                                 else -> tr("Защита выключена")
                             },
                             color = if (running) WT.AccentGlow else WT.Text,
@@ -251,11 +225,10 @@ class MainActivity : ComponentActivity() {
                                     if (chosenProfiles.size == 1) "{0} идёт через обход. Сеть: {1}" else "{0} идут через обход. Сеть: {1}",
                                     chosenNames, netName,
                                 )
-                                !canRun -> tr("Для запуска введите лицензионный ключ")
                                 chosenProfiles.isEmpty() -> tr("Включите хотя бы один сервис ниже")
                                 else -> trf("Нажмите кнопку, чтобы разблокировать {0}", chosenNames)
                             },
-                            color = if (!running && (!canRun || chosenProfiles.isEmpty())) WT.Amber else WT.TextDim,
+                            color = if (!running && chosenProfiles.isEmpty()) WT.Amber else WT.TextDim,
                             fontSize = 13.sp,
                         )
                     }
@@ -306,7 +279,7 @@ class MainActivity : ComponentActivity() {
                             text = tr("Подобрать автоматически"),
                             primary = false,
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = !running && !probe.running && canRun && chosenProfiles.isNotEmpty() && engine == Engines.BYEDPI,
+                            enabled = !running && !probe.running && chosenProfiles.isNotEmpty() && engine == Engines.BYEDPI,
                             onClick = { AutoProbe.start(ctx.applicationContext, chosenProfiles, config.strategies) },
                         )
                         if (engine != Engines.BYEDPI) {
