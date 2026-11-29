@@ -210,11 +210,17 @@ class DpiVpnService : VpnService() {
         return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(selection.filter { it !in ded })
     }
 
-    /** Запрет UDP (QUIC): по выбору пользователя, а если не задано, то когда его хотят все сервисы. */
+    /**
+     * ByeDPI -U блокирует UDP/QUIC. DoH SOCKS-переходник не реализует UDP ASSOCIATE,
+     * поэтому при DoH UDP обязан блокироваться независимо от смешанного набора профилей
+     * и пользовательского auto-режима: иначе UI обещал бы транспорт, который цепочка не умеет.
+     */
     private fun noUdpArgs(): List<String> {
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
-        val blockQuic = Settings.blockQuicPref(this) ?: chosen.all { it.blockQuic }
+        val dohRequiresUdpBlock = Settings.dohEnabled(this) && !Engines.isSingBox(Engines.current(this))
+        val blockQuic = dohRequiresUdpBlock || (Settings.blockQuicPref(this) ?: chosen.all { it.blockQuic })
+        if (dohRequiresUdpBlock) appendLog("UDP/QUIC принудительно отключён: DoH SOCKS-переходник не поддерживает UDP ASSOCIATE")
         return if (blockQuic) listOf("-U") else emptyList()
     }
 
