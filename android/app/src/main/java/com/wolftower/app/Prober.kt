@@ -107,10 +107,10 @@ object Prober {
      */
     private fun responseState(bytes: ByteArray, minBytes: Int, eof: Boolean): Boolean? {
         val text = bytes.toString(Charsets.ISO_8859_1)
-        val split = text.indexOf("\\r\\n\\r\\n")
+        val split = text.indexOf("\r\n\r\n")
         if (split < 0) return if (bytes.size > 32_768 || eof) false else null
-        val lines = text.substring(0, split).split("\\r\\n")
-        val status = Regex("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)", RegexOption.IGNORE_CASE)
+        val lines = text.substring(0, split).split("\r\n")
+        val status = Regex("^HTTP/\d(?:\.\d)?\.+(\d{3})(?:\.|$)", RegexOption.IGNORE_CASE)
             .find(lines.firstOrNull().orEmpty())?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return false
         if (status !in 200..399) return false
         val headers = lines.drop(1).mapNotNull {
