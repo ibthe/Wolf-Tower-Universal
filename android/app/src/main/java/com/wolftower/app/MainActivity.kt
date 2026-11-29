@@ -283,7 +283,7 @@ class MainActivity : ComponentActivity() {
                             text = tr("Подобрать автоматически"),
                             primary = false,
                             modifier = Modifier.fillMaxWidth(),
-                            enabled = !running && !probe.running && chosenProfiles.isNotEmpty() && engine == Engines.BYEDPI,
+                            enabled = !running && !probe.running && !tpwsProbe.running && chosenProfiles.isNotEmpty() && engine == Engines.BYEDPI,
                             onClick = { AutoProbe.start(ctx.applicationContext, chosenProfiles, config.strategies) },
                         )
                         if (engine == Engines.TPWS) {
