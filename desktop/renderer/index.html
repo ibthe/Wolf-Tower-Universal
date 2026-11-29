@@ -52,32 +52,6 @@
       </div>
     </div>
 
-    <section class="card" id="keyCard" hidden>
-      <h2 data-i18n>Активация</h2>
-      <div id="licenseText" class="muted small"></div>
-      <div class="muted small" data-i18n>ID устройства (нужен для ключа с привязкой)</div>
-      <div id="deviceId" class="mono idbox"></div>
-      <div class="row">
-        <button id="copyId" class="pill copy">
-          <svg class="ico ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="11" height="12" rx="2.5"></rect>
-            <path d="M5.5 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v.5"></path>
-          </svg>
-          <svg class="ico ico-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4.5 12.8l5 5 10-11"></path>
-          </svg>
-          <span class="lbl" data-i18n>Копировать ID</span>
-        </button>
-      </div>
-      <input id="keyInput" type="text" placeholder="Лицензионный ключ" data-i18n-ph="Лицензионный ключ" spellcheck="false" autocomplete="off">
-      <div class="row">
-        <button id="activate" class="btn" data-i18n>Активировать</button>
-        <button id="paste" class="btn ghost" data-i18n>Вставить</button>
-        <button id="keyCancel" class="btn ghost" hidden data-i18n>Отмена</button>
-      </div>
-      <div id="licenseMsg" class="amber small"></div>
-    </section>
-
     <section class="card">
       <h2 data-i18n>Стратегия обхода</h2>
       <div class="muted small" data-i18n>Для каждого сервиса подбирается свой вариант. Проверка YouTube учитывает и скорость: замедление, при котором страница открывается, но медленно, не засчитывается как успех.</div>
@@ -131,7 +105,6 @@
       </section>
 
       <section class="card">
-        <button id="newKeyBtn" class="btn ghost full" hidden data-i18n>Ввести другой ключ</button>
         <button id="diag" class="pill copy full-pill">
           <svg class="ico ico-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="9" y="9" width="11" height="12" rx="2.5"></rect>
