@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.wolftower.ytig" // отдельный пакет: ставится рядом с версией для WhatsApp без конфликта подписи
+        applicationId = "com.wolftower.u" // Wolf Tower U: свой пакет, ставится рядом с com.wolftower.ytig и версией для WhatsApp, не заменяя их
         minSdk = 26
         targetSdk = 34
         versionCode = 1
