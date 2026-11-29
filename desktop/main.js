@@ -6,7 +6,6 @@ const { loadConfig, forName, parseRaw, supported, enabledIds: enabledOf, BASE } 
 const { Engine, ByeDpi, freePort } = require('./src/engine');
 const i18n = require('./src/i18n');
 const { tr, trf } = i18n;
-const { License, readMachineId, loadPublicKey } = require('./src/license');
 const autoprobe = require('./src/autoprobe');
 const { buildReport } = require('./src/diag');
 
@@ -22,7 +21,6 @@ let tray = null;
 let store;
 let config;
 let engine;
-let license;
 let quitting = false;
 let busy = false;
 let probeCancel = false;
@@ -41,7 +39,6 @@ function appendLog(msg) {
 }
 
 function snapshot() {
-  const st = license.status();
   const chosen = {};
   const ranking = {};
   for (const p of config.profiles) {
@@ -60,13 +57,7 @@ function snapshot() {
     enabled: enabledIds(),
     chosen,
     ranking, // найденные автоподбором пути по сервисам: лучший первым, с замерами
-    license: {
-      text: license.describe(st),
-      licensed: st.kind === 'licensed',
-      plan: st.kind === 'licensed' ? st.plan : null,
-      until: st.kind === 'licensed' ? st.until : null,
-      untilMs: st.kind === 'licensed' ? st.untilMs : null,
-    },
+    license: { plan: 'free' },
     probe,
     port: engine.socksPort || store.get('socksPort', 18080),
   };
@@ -218,11 +209,6 @@ app.whenReady().then(async () => {
   i18n.setLang(store.get('lang', i18n.fromLocale(app.getLocale())));
   config = loadConfig([path.join(resourcesDir, 'profiles.json'), path.join(__dirname, '..', 'profiles', 'profiles.json')]);
   engine = new Engine({ resourcesDir, store, config });
-  license = new License({
-    store,
-    publicKeyB64: loadPublicKey(path.join(resourcesDir, 'license_public_key.txt')),
-    machineId: await readMachineId(),
-  });
   engine.on('log', appendLog);
   engine.on('changed', pushState);
 
