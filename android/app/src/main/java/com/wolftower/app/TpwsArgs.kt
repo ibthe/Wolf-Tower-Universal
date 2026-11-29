@@ -1,22 +1,28 @@
 package com.wolftower.app
 
 /**
- * Стратегии zapret tpws (режим --socks, без root). Используются только флаги, которые есть во всех
- * версиях tpws. --split-any-protocol нужен, чтобы резать и трафик без TLS/HTTP (чат WhatsApp, Noise).
+ * tpws стратегии. Обычные варианты работают только с распознанными HTTP/TLS запросами:
+ * tpws не включает split-any-protocol по умолчанию. Экспериментальные варианты вынесены отдельно.
  */
 object TpwsArgs {
-    const val DEFAULT = "split1+disorder"
+    const val DEFAULT = "tls-split1"
 
-    private val lib = linkedMapOf(
-        "split1+disorder" to listOf("--split-any-protocol", "--split-pos=1", "--disorder"),
-        "split1" to listOf("--split-any-protocol", "--split-pos=1"),
-        "split2+disorder" to listOf("--split-any-protocol", "--split-pos=2", "--disorder"),
-        "split3" to listOf("--split-any-protocol", "--split-pos=3"),
-        "split1+oob" to listOf("--split-any-protocol", "--split-pos=1", "--oob"),
-        "split2+oob+disorder" to listOf("--split-any-protocol", "--split-pos=2", "--oob", "--disorder"),
+    private val safe = linkedMapOf(
+        "tls-split1" to listOf("--split-pos=1"),
+        "tls-split1-disorder" to listOf("--split-pos=1", "--disorder"),
     )
 
-    val names: List<String> get() = lib.keys.toList()
+    private val experimental = linkedMapOf(
+        "experimental-any-split1" to listOf("--split-any-protocol", "--split-pos=1"),
+        "experimental-any-split1-disorder" to listOf("--split-any-protocol", "--split-pos=1", "--disorder"),
+    )
 
-    fun forName(name: String): List<String> = lib[name] ?: lib.getValue(DEFAULT)
+    val names: List<String> get() = safe.keys.toList()
+    val experimentalNames: List<String> get() = experimental.keys.toList()
+    val autoCandidates: List<String> get() = safe.keys.toList()
+
+    fun forName(name: String): List<String> =
+        safe[name] ?: experimental[name] ?: safe.getValue(DEFAULT)
+
+    fun isExperimental(name: String): Boolean = name in experimental
 }
