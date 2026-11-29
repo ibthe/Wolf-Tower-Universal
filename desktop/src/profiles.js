@@ -18,6 +18,12 @@ const LIBRARY = {
   'chain-fake': ['-f-1', '-t', '8', '-s1+s', '-s3+s', '-s6+s', '-s9+s', '-s12+s', '-s15+s', '-s20+s', '-s30+s'],
   'chain-fine': ['-s1+s', '-s2+s', '-s3+s', '-s4+s', '-s5+s', '-s6+s', '-s7+s', '-s8+s'],
   'oob-rec-split': ['-o1', '-d1', '-r1+s', '-s1+s', '-d3+s'],
+  // Фейк с подменой SNI (-n), случайным содержимым (-Q rand) или TCP MD5 (-S, только Linux/Android).
+  // Значения по README ByeDPI, в сетях операторов не проверялись: решает автоподбор.
+  'fake-sni+disorder': ['-f-1', '-t', '8', '-n', 'www.iana.org', '-d1+s'],
+  'fake-rand+disorder': ['-f-1', '-t', '8', '-Q', 'rand', '-d1+s'],
+  'fake-md5+disorder': ['-f-1', '-S', '-d1+s'],
+  'chain-fake-sni': ['-f-1', '-t', '8', '-n', 'www.iana.org', '-s1+s', '-s3+s', '-s6+s', '-s9+s', '-s12+s', '-s15+s', '-s20+s', '-s30+s'],
   'oob-sack': ['-s1', '-q1', '-Y', '-f-1', '-r1+s'],
   // Только разделение TLS-записи по SNI, без трюков с TCP: самый мягкий вариант.
   tlsrec: ['-r1+s'],
@@ -127,7 +133,13 @@ function loadConfig(paths) {
  * ByeDPI на macOS собирается без FAKE_SUPPORT и TIMEOUT_SUPPORT (params.h): флагов -f -t -S -Y -T там нет,
  * и процесс с ними сразу завершается с ошибкой параметров. Такие стратегии на macOS не предлагаются и не запускаются.
  */
+function strategyArgs(strategy) {
+  const a = strategy.startsWith('raw:') ? parseRaw(strategy.slice(4)) : forName(strategy);
+  return Array.isArray(a) ? a : [];
+}
+
 function supported(strategy, platform = process.platform) {
+  if (platform === 'win32') return !strategyArgs(strategy).includes('-S'); // TCP MD5 есть только в Linux/Android
   if (platform !== 'darwin') return true;
   const args = strategy.startsWith('raw:') ? parseRaw(strategy.slice(4)) : forName(strategy);
   return Array.isArray(args) && !args.some((t) => /^-[ftSYT]/.test(t));
