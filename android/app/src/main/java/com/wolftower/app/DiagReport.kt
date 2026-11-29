@@ -26,6 +26,9 @@ object DiagReport {
                 Engines.ALL.filter { Engines.available(ctx, it) }.joinToString { Engines.label(it) } + ")"
         )
         sb.appendLine("Защита запущена: ${DpiVpnService.running.value}")
+        sb.appendLine("Маршрутизация: Android VpnService/TUN; охват зависит от выбранных приложений")
+        sb.appendLine("Транспорт: DoH SOCKS-переходник не поддерживает UDP ASSOCIATE; при DoH UDP/QUIC через этот путь недоступны")
+        sb.appendLine("Границы диагностики: автоподбор проверяет SOCKS/TCP/TLS/HTTP GET, но не подтверждает чат/звонки WhatsApp, видеосегменты YouTube или API/медиа Instagram")
         sb.appendLine()
         sb.appendLine("Сервисы:")
         val enabled = Settings.enabledIds(ctx)
