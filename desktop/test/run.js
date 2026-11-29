@@ -313,6 +313,14 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       s.write('x'.repeat(16000)); // и дальше молчит, как при блокировке после первых килобайт
     });
     const reset = https.createServer(tls, (q, s) => q.socket.destroy());
+    const forbidden = https.createServer(tls, (q, s) => {
+      s.writeHead(403, { 'Content-Length': 60000 });
+      s.end('x'.repeat(60000));
+    });
+    const truncated = https.createServer(tls, (q, s) => {
+      s.writeHead(200, { 'Content-Length': 100000 });
+      s.end('x'.repeat(16000));
+    });
     // замедление: поток идёт, но ~10 КБ/с (как при троттлинге YouTube): рукопожатие и первые байты проходят
     const slow = https.createServer(tls, (q, s) => {
       s.writeHead(200, { 'Content-Length': 400000 });
@@ -320,7 +328,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       s.on('close', () => clearInterval(t));
     });
     const ports = {};
-    for (const [name, srv] of Object.entries({ big, small, freeze, reset, slow })) {
+    for (const [name, srv] of Object.entries({ big, small, freeze, reset, forbidden, truncated, slow })) {
       ports[name] = await listen(srv);
       servers.push(srv);
     }
@@ -352,6 +360,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       assert.strictEqual(await probeHost('test.local', socksPort, 3000, { ...opts('big'), minBytes: 60000, budgetMs: 1500 }), true, 'быстрый поток проходит бюджет');
     });
     await test('проба: соединение сброшено (неуспех)', async () => assert.strictEqual(await probeHost('test.local', socksPort, 1500, opts('reset')), false));
+    await test('проба: HTTP 403 не считается обходом', async () => assert.strictEqual(await probeHost('test.local', socksPort, 1500, opts('forbidden')), false));
+    await test('проба: неполный Content-Length не считается успехом', async () => assert.strictEqual(await probeHost('test.local', socksPort, 1500, opts('truncated')), false));
     await test('проба: чужой сертификат отклоняется', async () => assert.strictEqual(await probeHost('test.local', socksPort, 1500, { destPort: ports.big }), false));
     socks.close();
     servers.forEach((s) => s.close());
