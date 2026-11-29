@@ -76,7 +76,8 @@ object ServiceDiagnostics {
     }
 
     /** Opens only a SOCKS5 TCP CONNECT to a WhatsApp host; it does not send chat or account data. */
-    private fun socksTcpConnect(proxyPort: Int, host: String, targetPort: Int): Boolean = try {
+    private fun socksTcpConnect(proxyPort: Int, host: String, targetPort: Int): Boolean {
+        return try {
         java.net.Socket().use { socket ->
             socket.connect(java.net.InetSocketAddress("127.0.0.1", proxyPort), 4000)
             socket.soTimeout = 4000
@@ -86,7 +87,7 @@ object ServiceDiagnostics {
             output.flush()
             val greeting = ByteArray(2)
             input.readFully(greeting)
-            if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) return false
+            if (greeting[0].toInt() != 5 || greeting[1].toInt() != 0) return@use false
             val name = host.toByteArray(Charsets.US_ASCII)
             output.write(byteArrayOf(5, 1, 0, 3, name.size.toByte()) + name +
                 byteArrayOf((targetPort ushr 8).toByte(), targetPort.toByte()))
@@ -97,13 +98,14 @@ object ServiceDiagnostics {
                 1 -> input.readFully(ByteArray(4))
                 4 -> input.readFully(ByteArray(16))
                 3 -> input.readFully(ByteArray(input.readUnsignedByte()))
-                else -> return false
+                else -> return@use false
             }
             input.readUnsignedShort()
             reply[1].toInt() == 0
         }
-    } catch (_: Exception) {
-        false
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun doneReport(report: String) = ServiceDiagnosticsState(running = false, report = report)
