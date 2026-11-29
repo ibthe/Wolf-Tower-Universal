@@ -103,6 +103,7 @@ object SingBoxConfig {
         udpViaWarp: Boolean,
         warpAccount: WarpAccount?,
         quicBlockedDomains: List<String>,
+        serviceRoutes: List<Triple<String, List<String>, Int>> = emptyList(),
     ): JSONObject {
         val tcpOutbound = obj(
             "type" to "socks",
@@ -111,7 +112,10 @@ object SingBoxConfig {
             "server_port" to tcpProxyPort,
             "version" to "5",
         )
-        val outbounds = arr(tcpOutbound, obj("type" to "direct", "tag" to "udp-direct"))
+        val extraOutbounds = serviceRoutes.map { (id, _, port) ->
+            obj("type" to "socks", "tag" to "tcp-proxy-$id", "server" to "127.0.0.1", "server_port" to port, "version" to "5")
+        }
+        val outbounds = arr(tcpOutbound, *extraOutbounds.toTypedArray(), obj("type" to "direct", "tag" to "udp-direct"))
         val endpoints = JSONArray()
         var udpTag = "udp-direct"
         if (udpViaWarp) {
@@ -132,6 +136,14 @@ object SingBoxConfig {
             udpTag = "udp-warp"
         }
         val rules = JSONArray()
+        for ((id, domains, _) in serviceRoutes) {
+            if (domains.isNotEmpty()) rules.put(obj(
+                "domain_suffix" to JSONArray(domains.distinct()),
+                "network" to "tcp",
+                "action" to "route",
+                "outbound" to "tcp-proxy-$id",
+            ))
+        }
         if (quicBlockedDomains.isNotEmpty()) {
             rules.put(obj(
                 "domain_suffix" to JSONArray(quicBlockedDomains.distinct()),
@@ -278,6 +290,7 @@ object SingBoxRunner {
         tcpEngine: String,
         proc: LocalProcess,
         onLog: (String) -> Unit,
+        serviceRoutes: List<Triple<String, List<String>, Int>> = emptyList(),
     ): Boolean {
         val bin = NativeBin.file(ctx, NativeBin.SINGBOX)
         if (!bin.isFile) {
@@ -302,7 +315,7 @@ object SingBoxRunner {
         val udpKind = if (warp) OutboundKind.SINGBOX_WARP else OutboundKind.SINGBOX_DIRECT
         val plan = TransportPlan.androidTcpUdp(tcpKind, udpKind, OutboundKind.SINGBOX_DIRECT, blocked.isNotEmpty())
         plan.validate().forEach { onLog("Transport plan error: $it") }
-        val cfg = SingBoxConfig.tcpUdpRouter(inboundPort, tcpProxyPort, dns, warp, account, blocked)
+        val cfg = SingBoxConfig.tcpUdpRouter(inboundPort, tcpProxyPort, dns, warp, account, blocked, serviceRoutes)
         val dir = File(ctx.filesDir, "singbox-router").apply { mkdirs() }
         val file = File(dir, "config.json")
         file.writeText(cfg.toString(2))
