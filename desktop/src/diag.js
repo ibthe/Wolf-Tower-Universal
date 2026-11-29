@@ -6,6 +6,9 @@ function buildReport({ version, config, enabled, strategyFor, probeReport, port,
   lines.push(`Wolf Tower ${version} (компьютер)`);
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
   lines.push(`Защита запущена: ${running}, порт SOCKS: ${port || '-'}`);
+  lines.push('Маршрутизация: системный PAC-прокси; охват зависит от поддержки системного прокси приложением');
+  lines.push('Транспорт: DoH SOCKS-переходник отклоняет UDP ASSOCIATE; UDP/QUIC не туннелируется через этот путь');
+  lines.push('Границы диагностики: автоподбор проверяет SOCKS/TCP/TLS/HTTP GET, но не подтверждает функции WhatsApp, видеопотоки YouTube или API/медиа Instagram');
   lines.push('', 'Сервисы:');
   for (const p of config.profiles) {
     lines.push(`- ${p.name}: ${enabled.includes(p.id) ? 'вкл' : 'выкл'}, стратегия ${strategyFor(p.id)}`);
