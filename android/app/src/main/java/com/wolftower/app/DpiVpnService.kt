@@ -293,15 +293,6 @@ class DpiVpnService : VpnService() {
     }
 
     /** Сверка часов с сетью: при откате времени ключ деактивируется, защита останавливается. */
-    private fun timeCheck() {
-        if (LicenseManager.networkCheck(this) == NetCheck.BEHIND) {
-            appendLog("Время отстаёт от сетевого, ключ деактивирован")
-            main.post {
-                stopAll()
-                stopSelf()
-            }
-        }
-    }
 
     private fun probeHealthy(p: Profile): Boolean = p.probeHosts.any { Prober.probe(it, socksPort) }
 
