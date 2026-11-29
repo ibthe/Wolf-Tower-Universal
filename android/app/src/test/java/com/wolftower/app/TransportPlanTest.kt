@@ -6,7 +6,8 @@ import org.junit.Test
 
 class TransportPlanTest {
     @Test fun rejectsTcpOnlyOutboundForUdp() {
-        val plan = TransportPlan.androidTcpUdp(OutboundKind.BYEDPI, OutboundKind.BYEDPI, OutboundKind.SINGBOX_DIRECT, false)
+        val plan = TransportPlan(OutboundKind.BYEDPI, OutboundKind.BYEDPI, OutboundKind.SINGBOX_DIRECT,
+            CapabilityState.UNSUPPORTED, CapabilityState.UNSUPPORTED)
         assertTrue(plan.validate().any { it.contains("UDP cannot use a TCP-only outbound") })
     }
 
