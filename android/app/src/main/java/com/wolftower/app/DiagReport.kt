@@ -26,6 +26,10 @@ object DiagReport {
                 Engines.ALL.filter { Engines.available(ctx, it) }.joinToString { Engines.label(it) } + ")"
         )
         sb.appendLine("Защита запущена: ${DpiVpnService.running.value}")
+        if (Engines.current(ctx) == Engines.TPWS) {
+            val tpws = Settings.tpwsStrategy(ctx)
+            sb.appendLine("Стратегия tpws: $tpws${if (TpwsArgs.isExperimental(tpws)) " (ЭКСПЕРИМЕНТАЛЬНАЯ: неизвестные TCP-протоколы)" else " (распознанные HTTP/TLS)"}")
+        }
         sb.appendLine("Маршрутизация: Android VpnService/TUN; охват зависит от выбранных приложений")
         when (Engines.current(ctx)) {
             Engines.BYEDPI, Engines.TPWS -> {
