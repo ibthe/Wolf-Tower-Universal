@@ -118,6 +118,7 @@ class MainActivity : ComponentActivity() {
         val log by DpiVpnService.log.collectAsState()
         val probe by AutoProbe.state.collectAsState()
         val tpwsProbe by TpwsAutoProbe.state.collectAsState()
+        val transportDiagnostics by ServiceDiagnostics.state.collectAsState()
         val tick = resumeTick.value
         val chosenProfiles = profiles.filter { it.id in enabled }
         val chosenNames = chosenProfiles.joinToString(tr(" и ")) { it.name }
@@ -620,6 +621,23 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         WtCard {
+                            WtButton(
+                                text = if (transportDiagnostics.running) tr("Проверка транспортов…") else tr("Проверить TCP / UDP / сервисы"),
+                                primary = false,
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = running && !transportDiagnostics.running,
+                                onClick = { ServiceDiagnostics.start(ctx, config) },
+                            )
+                            if (transportDiagnostics.report.isNotBlank()) {
+                                SelectionContainer {
+                                    Text(
+                                        transportDiagnostics.report,
+                                        color = WT.TextDim,
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                            }
                             WtButton(
                                 text = tr("Отправить диагностику"),
                                 primary = false,
