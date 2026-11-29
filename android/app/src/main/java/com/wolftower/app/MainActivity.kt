@@ -199,7 +199,7 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                         PowerButton(
                             running = running,
-                            busy = busy || probe.running,
+                            busy = busy || probe.running || tpwsProbe.running,
                             enabled = running || chosenProfiles.isNotEmpty(),
                             onClick = {
                                 if (running) {
@@ -215,7 +215,7 @@ class MainActivity : ComponentActivity() {
                         Text(
                             when {
                                 running -> tr("Защита включена")
-                                probe.running -> tr("Подбор стратегии…")
+                                probe.running || tpwsProbe.running -> tr("Подбор стратегии…")
                                 busy -> tr("Подготовка защиты…")
                                 else -> tr("Защита выключена")
                             },
