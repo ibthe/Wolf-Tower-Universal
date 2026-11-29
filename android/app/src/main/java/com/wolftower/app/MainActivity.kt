@@ -194,7 +194,7 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)),
                         )
                         Column {
-                            Text("Wolf Tower", color = WT.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(ctx.getString(R.string.app_name), color = WT.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text(tr("Разблокировка YouTube, Instagram и WhatsApp"), color = WT.TextDim, fontSize = 13.sp)
                         }
                     }

@@ -165,7 +165,7 @@ class DpiVpnService : VpnService() {
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
         val builder = Builder()
-            .setSession("Wolf Tower")
+            .setSession(getString(R.string.app_name))
             .addAddress(HevTun2Socks.TUN_ADDRESS, 32)
             .addRoute("0.0.0.0", 0)
             .addDnsServer(HevTun2Socks.MAPDNS_ADDRESS)
@@ -269,7 +269,7 @@ class DpiVpnService : VpnService() {
                 Icon.createWithResource(this, R.drawable.ic_tile), tr("Остановить"), stop
             ).build()
             val n = Notification.Builder(this, CHANNEL)
-                .setContentTitle("Wolf Tower")
+                .setContentTitle(getString(R.string.app_name))
                 .setContentText(tr("Защита включена"))
                 .setSmallIcon(R.drawable.ic_tile)
                 .setOngoing(true)

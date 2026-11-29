@@ -13,7 +13,7 @@ object DiagReport {
         } catch (_: Exception) {
             "?"
         }
-        sb.appendLine("Wolf Tower $version")
+        sb.appendLine("${ctx.getString(R.string.app_name)} $version (${ctx.packageName})")
         sb.appendLine("Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), ${Build.MANUFACTURER} ${Build.MODEL}")
         sb.appendLine("Сеть: ${NetId.describe(ctx)}")
         val pm = ctx.getSystemService(PowerManager::class.java)
