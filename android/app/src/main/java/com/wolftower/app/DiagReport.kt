@@ -40,8 +40,8 @@ object DiagReport {
             }
             Engines.SB_FRAGMENT, Engines.SB_WARP -> {
                 sb.appendLine("TCP: sing-box mixed inbound; исходящий маршрут зависит от режима")
-                sb.appendLine("UDP: sing-box mixed inbound настроен для UDP, но протокольная проверка в этой версии ещё не выполнена — статус НЕ ПРОВЕРЕН")
-                sb.appendLine("QUIC/STUN: НЕ ПРОВЕРЕНЫ; наличие UDP inbound не доказывает успешную работу этих протоколов")
+                sb.appendLine("UDP: sing-box mixed inbound -> direct/WARP UDP outbound; статус зависит от SOCKS UDP ASSOCIATE и DNS UDP проб")
+                sb.appendLine("QUIC/STUN: отдельные протокольные проверки; общий UDP статус не заменяет handshake")
             }
             else -> sb.appendLine("UDP: НЕ ПРОВЕРЕН")
         }
