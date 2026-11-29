@@ -72,11 +72,11 @@ object UdpProtocolProbes {
                 "UDP ASSOCIATE rejected with SOCKS reply ${head[1].toInt() and 0xff}"
             }
             val address = when (head[3].toInt() and 0xff) {
-                1 -> ByteArray(4).also(input::readFully).let(InetAddress::getByAddress)
-                4 -> ByteArray(16).also(input::readFully).let(InetAddress::getByAddress)
+                1 -> ByteArray(4).also { input.readFully(it) }.let { InetAddress.getByAddress(it) }
+                4 -> ByteArray(16).also { input.readFully(it) }.let { InetAddress.getByAddress(it) }
                 3 -> {
                     val n = input.readUnsignedByte()
-                    ByteArray(n).also(input::readFully).toString(Charsets.US_ASCII).let(InetAddress::getByName)
+                    ByteArray(n).also { input.readFully(it) }.toString(Charsets.US_ASCII).let(InetAddress::getByName)
                 }
                 else -> error("Unsupported SOCKS UDP relay address type")
             }
