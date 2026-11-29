@@ -7,7 +7,8 @@ function buildReport({ version, config, enabled, strategyFor, probeReport, port,
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
   lines.push(`Защита запущена: ${running}, порт SOCKS: ${port || '-'}`);
   lines.push('Маршрутизация: системный PAC-прокси; охват зависит от поддержки системного прокси приложением');
-  lines.push('Транспорт: DoH SOCKS-переходник отклоняет UDP ASSOCIATE; UDP/QUIC не туннелируется через этот путь');
+  lines.push('Транспорт: Desktop использует системный PAC + SOCKS5 + DoH-переходник; это не IP-туннель и не перехватывает произвольные UDP-пакеты.');
+  lines.push('UDP: UNSUPPORTED в текущем Desktop PAC-режиме; DoH SOCKS-переходник отклоняет UDP ASSOCIATE. QUIC/STUN/UDP-звонки не маршрутизируются через Wolf Tower.');
   lines.push('Границы диагностики: автоподбор проверяет SOCKS/TCP/TLS/HTTP GET, но не подтверждает функции WhatsApp, видеопотоки YouTube или API/медиа Instagram');
   lines.push('', 'Сервисы:');
   for (const p of config.profiles) {
