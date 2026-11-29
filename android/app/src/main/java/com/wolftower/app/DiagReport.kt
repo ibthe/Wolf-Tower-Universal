@@ -21,6 +21,10 @@ object DiagReport {
         sb.appendLine("Лицензия: ${LicenseManager.describe(LicenseManager.status(ctx))}")
         sb.appendLine("ID устройства: ${LicenseManager.deviceId(ctx)}")
         sb.appendLine("DoH: ${Settings.dohEnabled(ctx)}, блокировка QUIC: ${Settings.blockQuicPref(ctx) ?: "авто"}")
+        sb.appendLine(
+            "Способ обхода: ${Engines.label(Engines.current(ctx))} (в сборке: " +
+                Engines.ALL.filter { Engines.available(ctx, it) }.joinToString { Engines.label(it) } + ")"
+        )
         sb.appendLine("Защита запущена: ${DpiVpnService.running.value}")
         sb.appendLine()
         sb.appendLine("Сервисы:")

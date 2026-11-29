@@ -108,4 +108,18 @@ object Settings {
     fun setWarpAccount(ctx: Context, json: String) {
         prefs(ctx).edit().putString("warp_account", json).apply()
     }
+
+    /** Выбранный способ обхода (см. Engines). По умолчанию ByeDPI. */
+    fun engine(ctx: Context): String = prefs(ctx).getString("engine", Engines.BYEDPI) ?: Engines.BYEDPI
+
+    fun setEngine(ctx: Context, id: String) {
+        prefs(ctx).edit().putString("engine", id).apply()
+    }
+
+    /** Стратегия zapret tpws (имя из TpwsArgs). Общая для всех сервисов: tpws не делит трафик по доменам. */
+    fun tpwsStrategy(ctx: Context): String = prefs(ctx).getString("tpws_strategy", TpwsArgs.DEFAULT) ?: TpwsArgs.DEFAULT
+
+    fun setTpwsStrategy(ctx: Context, name: String) {
+        prefs(ctx).edit().putString("tpws_strategy", name).apply()
+    }
 }

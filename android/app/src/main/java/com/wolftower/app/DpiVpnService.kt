@@ -49,6 +49,14 @@ class DpiVpnService : VpnService() {
 
     @Volatile
     private var byeDpi: ByeDpiProcess? = null
+
+    /** Процесс zapret tpws или sing-box, когда выбран не ByeDPI (см. Engines). */
+    @Volatile
+    private var altProc: LocalProcess? = null
+
+    /** Способ обхода текущего сеанса: берётся один раз при запуске и не меняется, пока защита работает. */
+    @Volatile
+    private var activeEngine = Engines.BYEDPI
     private var shim: DohSocksShim? = null
 
     /** Отдельные ByeDPI для сервисов без SNI (WhatsApp) при нескольких включённых сервисах: порт и процесс по id сервиса. */
@@ -98,24 +106,35 @@ class DpiVpnService : VpnService() {
             fail(tr("Нужен лицензионный ключ"))
             return
         }
-        val args = buildByeArgs()
+        val engine = Engines.current(this)
+        activeEngine = engine
+        // Стратегии по сервисам есть только у ByeDPI. tpws и sing-box работают одной настройкой на весь трафик,
+        // им от выбранных сервисов нужен лишь список приложений для туннеля.
+        val args = if (engine == Engines.BYEDPI) buildByeArgs() else if (currentSelection().isEmpty()) null else emptyList()
         if (args == null) {
             fail(tr("Не выбран ни один сервис"))
             return
         }
         goForeground()
+        appendLog("Способ обхода: ${Engines.label(engine)}")
 
-        val doh = Settings.dohEnabled(this)
+        // У sing-box свой DoH внутри конфигурации, переходник нужен только перед ByeDPI и tpws.
+        val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine)
         sessionOverrides.clear()
         socksPort = Ports.free()
         byePort = if (doh) Ports.free() else socksPort
 
-        val proc = ByeDpiProcess(this)
-        if (!proc.start(byePort, args, ::appendLog)) {
-            fail(tr("ByeDPI не запустился"))
+        if (engine == Engines.BYEDPI) {
+            val proc = ByeDpiProcess(this)
+            if (!proc.start(byePort, args, ::appendLog)) {
+                fail(tr("ByeDPI не запустился"))
+                return
+            }
+            synchronized(lock) { byeDpi = proc }
+        } else if (!startAltEngine(engine, byePort)) {
+            fail(tr("Способ обхода не запустился"))
             return
         }
-        synchronized(lock) { byeDpi = proc }
 
         val routes = ArrayList<ShimRoute>()
         if (doh) {
@@ -209,7 +228,7 @@ class DpiVpnService : VpnService() {
      * сервисов и работает DoH-переходник (он знает имя домена до подключения). Один такой сервис работает как раньше.
      */
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
-        if (!Settings.dohEnabled(this)) return emptyList()
+        if (activeEngine != Engines.BYEDPI || !Settings.dohEnabled(this)) return emptyList()
         val active = selection.filter { it.second != "none" }
         return if (active.size > 1) active.filter { it.first.matchAll } else emptyList()
     }
@@ -296,7 +315,7 @@ class DpiVpnService : VpnService() {
      * открывается (дважды с паузой), подбирается другая стратегия только для него и ByeDPI перезапускается.
      */
     private fun healthCheck() {
-        if (!running.value) return
+        if (!running.value || activeEngine != Engines.BYEDPI) return
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) && it.probeHosts.isNotEmpty() }
         for (p in chosen) {
@@ -325,6 +344,34 @@ class DpiVpnService : VpnService() {
         sessionOverrides[p.id] = top.strategy
         appendLog("${p.name}: временно переключено на ${top.strategy} (${top.ok}/${p.probeHosts.size}, ${top.latencyMs} мс), в настройках без изменений")
         restartByeDpi()
+    }
+
+    /** Запускает zapret tpws (SOCKS5 без root) или sing-box на локальном порту. Блокирует поток до открытия порта. */
+    private fun startAltEngine(engine: String, port: Int): Boolean {
+        val p = LocalProcess(if (engine == Engines.TPWS) "tpws" else "sing-box")
+        val ok = if (engine == Engines.TPWS) {
+            val bin = NativeBin.file(this, NativeBin.TPWS)
+            if (!NativeBin.available(this, NativeBin.TPWS)) {
+                appendLog("tpws не вошёл в эту сборку")
+                return false
+            }
+            val name = Settings.tpwsStrategy(this)
+            val cmd = listOf(bin.path, "--socks", "--bind-addr=127.0.0.1", "--port=$port") + TpwsArgs.forName(name)
+            appendLog("Запуск tpws на порту $port: ${cmd.drop(1).joinToString(" ")}")
+            p.start(cmd, port, ::appendLog)
+        } else {
+            SingBoxRunner.start(this, engine, port, p, ::appendLog)
+        }
+        if (ok) synchronized(lock) { altProc = p }
+        return ok
+    }
+
+    private fun restartAltEngine(): Boolean {
+        synchronized(lock) {
+            altProc?.stop()
+            altProc = null
+        }
+        return startAltEngine(activeEngine, byePort)
     }
 
     /** Перезапускает только ByeDPI (туннель остаётся), с актуальными стратегиями. */
@@ -388,7 +435,14 @@ class DpiVpnService : VpnService() {
         if (fp == "none" || fp == currentFp) return
         currentFp = fp
         appendLog("Сеть сменилась: ${NetId.describe(this)}")
-        restartByeDpi() // стратегии для новой сети берутся из памяти, если для неё уже подбирали
+        when (activeEngine) {
+            // стратегии для новой сети берутся из памяти, если для неё уже подбирали
+            Engines.BYEDPI -> restartByeDpi()
+            // WireGuard держит UDP-сокет к Cloudflare: после смены сети его проще пересоздать
+            Engines.SB_WARP -> restartAltEngine()
+            // tpws и sing-box (фрагменты) не привязаны к сети: новые соединения сами идут по новой
+            else -> {}
+        }
         executor?.schedule(safe { healthCheck() }, 20, TimeUnit.SECONDS)
     }
 
@@ -405,6 +459,8 @@ class DpiVpnService : VpnService() {
         synchronized(lock) {
             runCatching { byeDpi?.stop() }
             byeDpi = null
+            runCatching { altProc?.stop() }
+            altProc = null
             for (ep in extraProcs.values) runCatching { ep.stop() }
             extraProcs.clear()
             extraPorts.clear()
