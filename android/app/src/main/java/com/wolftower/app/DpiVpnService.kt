@@ -146,9 +146,28 @@ class DpiVpnService : VpnService() {
             return
         }
 
+        val dedicated = if (engine == Engines.BYEDPI) dedicatedSelection() else emptyList()
+        if (dedicated.isNotEmpty()) {
+            extraPorts.clear()
+            for ((profile, strategy) in dedicated) {
+                val port = Ports.free()
+                val extra = ByeDpiProcess(this)
+                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(strategy), ::appendLog)) {
+                    fail("Не удалось запустить отдельный TCP-маршрут для ${profile.name}")
+                    return
+                }
+                extraProcs[profile.id] = extra
+                extraPorts[profile.id] = port
+                appendLog("${profile.name}: отдельный TCP outbound подготовлен на порту $port")
+            }
+        }
+
         if (tcpOnlyEngine) {
+            val serviceRoutes = dedicated.mapNotNull { (profile, _) ->
+                extraPorts[profile.id]?.let { Triple(profile.id, profile.domains, it) }
+            }
             val router = LocalProcess("sing-box-transport-router")
-            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, byePort, engine, router, ::appendLog)) {
+            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, byePort, engine, router, ::appendLog, serviceRoutes)) {
                 fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
                 return
             }
@@ -253,7 +272,7 @@ class DpiVpnService : VpnService() {
      * сервисов и работает DoH-переходник (он знает имя домена до подключения). Один такой сервис работает как раньше.
      */
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
-        if (activeEngine != Engines.BYEDPI || !Settings.dohEnabled(this)) return emptyList()
+        if (activeEngine != Engines.BYEDPI) return emptyList()
         val active = selection.filter { it.second != "none" }
         return if (active.size > 1) active.filter { it.first.matchAll } else emptyList()
     }
