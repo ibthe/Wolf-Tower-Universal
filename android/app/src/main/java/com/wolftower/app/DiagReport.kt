@@ -33,10 +33,10 @@ object DiagReport {
         sb.appendLine("Маршрутизация: Android VpnService/TUN; охват зависит от выбранных приложений")
         when (Engines.current(ctx)) {
             Engines.BYEDPI, Engines.TPWS -> {
-                sb.appendLine("TCP: SOCKS-маршрут через ${Engines.label(Engines.current(ctx))}")
-                sb.appendLine("UDP: НЕ ПОДДЕРЖИВАЕТСЯ выбранным TCP-движком; UDP ASSOCIATE не передаётся в ByeDPI/tpws")
-                sb.appendLine("QUIC: через tpws/ByeDPI не поддерживается; при включённой блокировке QUIC приложение может перейти на TCP")
-                sb.appendLine("WhatsApp: TCP-соединение чата может проверяться отдельно; звонки (STUN/ICE/media по UDP) через tpws не поддерживаются")
+                sb.appendLine("TCP: sing-box SOCKS inbound -> ${Engines.label(Engines.current(ctx))} SOCKS outbound")
+                sb.appendLine("UDP: sing-box SOCKS inbound -> direct UDP outbound (проверка SOCKS5 UDP/DNS UDP/STUN выполняется отдельно)")
+                sb.appendLine("QUIC: UDP outbound доступен, но QUIC v1 handshake пока не реализован в диагностическом клиенте")
+                sb.appendLine("WhatsApp: HTTPS-проверка не доказывает Noise chat; звонки требуют успешных STUN/ICE/media проверок")
             }
             Engines.SB_FRAGMENT, Engines.SB_WARP -> {
                 sb.appendLine("TCP: sing-box mixed inbound; исходящий маршрут зависит от режима")
@@ -46,7 +46,13 @@ object DiagReport {
             else -> sb.appendLine("UDP: НЕ ПРОВЕРЕН")
         }
         if (Settings.dohEnabled(ctx) && !Engines.isSingBox(Engines.current(ctx))) {
-            sb.appendLine("DNS: DoH SOCKS-переходник обслуживает TCP CONNECT; UDP ASSOCIATE не поддерживает")
+            sb.appendLine("DNS: sing-box выполняет выбранный DoH resolver; SOCKS UDP relay используется отдельно для UDP приложений")
+        }
+        val udpReport = ServiceDiagnostics.state.value.report
+        if (udpReport.isNotBlank()) {
+            sb.appendLine()
+            sb.appendLine("Последняя протокольная диагностика:")
+            sb.appendLine(udpReport)
         }
         sb.appendLine("Границы диагностики: автоподбор проверяет SOCKS/TCP/TLS/HTTP GET, но не подтверждает чат/звонки WhatsApp, видеосегменты YouTube или API/медиа Instagram")
         sb.appendLine()
