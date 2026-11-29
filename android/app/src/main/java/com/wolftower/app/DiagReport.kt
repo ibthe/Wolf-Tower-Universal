@@ -27,7 +27,22 @@ object DiagReport {
         )
         sb.appendLine("Защита запущена: ${DpiVpnService.running.value}")
         sb.appendLine("Маршрутизация: Android VpnService/TUN; охват зависит от выбранных приложений")
-        sb.appendLine("Транспорт: DoH SOCKS-переходник не поддерживает UDP ASSOCIATE; при DoH UDP/QUIC через этот путь недоступны")
+        when (Engines.current(ctx)) {
+            Engines.BYEDPI, Engines.TPWS -> {
+                sb.appendLine("TCP: SOCKS-маршрут через ${Engines.label(Engines.current(ctx))}")
+                sb.appendLine("UDP: НЕ ПОДДЕРЖИВАЕТСЯ выбранным TCP-движком; UDP ASSOCIATE не передаётся в ByeDPI/tpws")
+                sb.appendLine("QUIC/STUN/UDP-звонки: не подтверждены; при включённой блокировке QUIC возможен откат приложений на TCP")
+            }
+            Engines.SB_FRAGMENT, Engines.SB_WARP -> {
+                sb.appendLine("TCP: sing-box mixed inbound; исходящий маршрут зависит от режима")
+                sb.appendLine("UDP: sing-box mixed inbound настроен для UDP, но протокольная проверка в этой версии ещё не выполнена — статус НЕ ПРОВЕРЕН")
+                sb.appendLine("QUIC/STUN: НЕ ПРОВЕРЕНЫ; наличие UDP inbound не доказывает успешную работу этих протоколов")
+            }
+            else -> sb.appendLine("UDP: НЕ ПРОВЕРЕН")
+        }
+        if (Settings.dohEnabled(ctx) && !Engines.isSingBox(Engines.current(ctx))) {
+            sb.appendLine("DNS: DoH SOCKS-переходник обслуживает TCP CONNECT; UDP ASSOCIATE не поддерживает")
+        }
         sb.appendLine("Границы диагностики: автоподбор проверяет SOCKS/TCP/TLS/HTTP GET, но не подтверждает чат/звонки WhatsApp, видеосегменты YouTube или API/медиа Instagram")
         sb.appendLine()
         sb.appendLine("Сервисы:")
