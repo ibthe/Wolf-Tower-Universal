@@ -102,10 +102,6 @@ class DpiVpnService : VpnService() {
 
     private fun startAll() {
         if (running.value) return
-        if (!LicenseManager.canRun(this)) {
-            fail(tr("Нужен лицензионный ключ"))
-            return
-        }
         val engine = Engines.current(this)
         activeEngine = engine
         // Стратегии по сервисам есть только у ByeDPI. tpws и sing-box работают одной настройкой на весь трафик,
