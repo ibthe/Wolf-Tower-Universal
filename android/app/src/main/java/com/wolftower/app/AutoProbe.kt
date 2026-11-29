@@ -33,6 +33,7 @@ class ProbeStat {
     var ok = 0
     var latencySum = 0L
     var kbpsSum = 0L
+    val failures = HashMap<String, Int>()
 }
 
 object AutoProbe {
@@ -169,11 +170,14 @@ object AutoProbe {
                         } catch (_: Exception) {
                             ProbeResult(false)
                         }
+                        val st = okCounts.getValue(profileId).getOrPut(strategy) { ProbeStat() }
                         if (result.ok) {
-                            val st = okCounts.getValue(profileId).getOrPut(strategy) { ProbeStat() }
                             st.ok++
                             st.latencySum += result.latencyMs
                             st.kbpsSum += result.kbps
+                        } else {
+                            val key = result.stage + if (result.detail.isBlank()) "" else ":" + result.detail
+                            st.failures[key] = (st.failures[key] ?: 0) + 1
                         }
                     }
                 } finally {
@@ -220,17 +224,30 @@ object AutoProbe {
                 Settings.setRankingFor(ctx, profile.id, emptyList())
                 state.value = state.value.copy(progress = trf("Диагностика: {0}…", profile.name))
                 val host = profile.probeHosts.first()
-                lines.add(trf("{0}: ничего не сработало (0/{1}).\n   Диагностика {2}: {3}", profile.name, total, host, Diagnose.verdict(host)))
+                val failures = stats.getValue(profile.id).values
+                    .flatMap { it.failures.entries }
+                    .groupBy({ it.key }, { it.value })
+                    .mapValues { it.value.sum() }
+                    .entries.sortedByDescending { it.value }.take(5)
+                val failureText = if (failures.isEmpty()) tr("пробы не завершились или не удалось запустить локальный переходник")
+                    else failures.joinToString("; ") { "${it.key}: ${it.value}" }
+                lines.add(trf("{0}: ничего не сработало (0/{1}).\n   Этапы отказа: {2}\n   Диагностика {3}: {4}", profile.name, total, failureText, host, Diagnose.verdict(host)))
             } else {
                 // Для match_all-сервиса "без обхода" в ранжирование не попадает (см. rank), поэтому лучший путь всегда с обходом
                 Settings.setStrategyFor(ctx, profile.id, best.strategy)
                 Settings.setRankingFor(ctx, profile.id, ranking)
                 scores[profile.id] = "${best.ok}/$total"
                 val label = if (best.strategy == "none") tr("обход не нужен") else best.strategy
+                val failures = stats.getValue(profile.id).values
+                    .flatMap { it.failures.entries }
+                    .groupBy({ it.key.substringBefore(':') }, { it.value })
+                    .mapValues { it.value.sum() }
+                    .entries.sortedByDescending { it.value }.take(3)
+                val failureText = if (failures.isEmpty()) "" else trf("; отказы по этапам: {0}", failures.joinToString(", ") { "${it.key}=${it.value}" })
                 lines.add(
                     trf(
-                        "{0}: {1} ({2}/{3}, {4} мс, {5} КБ/с), найдено путей: {6}",
-                        profile.name, label, best.ok, total, best.latencyMs, best.kbps, ranking.size,
+                        "{0}: {1} ({2}/{3}, {4} мс, {5} КБ/с), найдено путей: {6}{7}",
+                        profile.name, label, best.ok, total, best.latencyMs, best.kbps, ranking.size, failureText,
                     )
                 )
             }
