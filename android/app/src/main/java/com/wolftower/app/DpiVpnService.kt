@@ -46,6 +46,12 @@ class DpiVpnService : VpnService() {
 
     private val lock = Any()
     private val main = Handler(Looper.getMainLooper())
+    /** Все блокирующие операции запуска/остановки выполняются последовательно вне UI-потока. */
+    private val lifecycleExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "wt-vpn-lifecycle").apply { isDaemon = true }
+    }
+    private val startLock = Any()
+    @Volatile private var startupQueuedOrRunning = false
     private var tun: ParcelFileDescriptor? = null
 
     @Volatile
@@ -89,11 +95,43 @@ class DpiVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stopAll()
-            stopSelf()
+            // Сериализуем STOP после уже начатого START: нельзя оставить процесс,
+            // который успел открыться после того, как stopAll() уже завершился.
+            runCatching {
+                lifecycleExecutor.execute {
+                    stopAll()
+                    stopSelf(startId)
+                }
+            }.onFailure {
+                appendLog("Не удалось поставить остановку в очередь: ${it.message}")
+                stopAll()
+                stopSelf(startId)
+            }
             return START_NOT_STICKY
         }
-        startAll()
+
+        synchronized(startLock) {
+            if (running.value || startupQueuedOrRunning) return START_NOT_STICKY
+            startupQueuedOrRunning = true
+        }
+        // Foreground service должен перейти в foreground немедленно на главном потоке.
+        goForeground()
+        runCatching {
+            lifecycleExecutor.execute {
+                try {
+                    startAll()
+                } catch (t: Throwable) {
+                    appendLog("Ошибка запуска VPN: ${t.message}")
+                    fail(tr("Не удалось запустить защиту"))
+                } finally {
+                    synchronized(startLock) { startupQueuedOrRunning = false }
+                }
+            }
+        }.onFailure {
+            synchronized(startLock) { startupQueuedOrRunning = false }
+            appendLog("Не удалось запустить фоновую задачу: ${it.message}")
+            fail(tr("Не удалось запустить защиту"))
+        }
         return START_NOT_STICKY
     }
 
@@ -116,7 +154,6 @@ class DpiVpnService : VpnService() {
             fail(tr("Не выбран ни один сервис"))
             return
         }
-        goForeground()
         appendLog("Способ обхода: ${Engines.label(engine)}")
 
         // Для ByeDPI/tpws sing-box становится единым UDP-aware входом: TCP уходит в локальный TCP-прокси,
@@ -508,6 +545,7 @@ class DpiVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        runCatching { lifecycleExecutor.shutdownNow() }
         stopAll()
         super.onDestroy()
     }
