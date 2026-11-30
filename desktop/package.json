@@ -10,7 +10,8 @@
     "test": "node test/run.js",
     "dist:win": "node scripts/prepare.js && electron-builder --win nsis --publish never",
     "dist:mac": "node scripts/prepare.js && electron-builder --mac dmg --publish never",
-    "test:native": "node test/native-smoke.js"
+    "test:native": "node test/native-smoke.js",
+    "test:winws": "node test/winws-smoke.js"
   },
   "devDependencies": {
     "electron": "^31.7.7",
