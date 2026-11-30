@@ -146,4 +146,168 @@ class NativeEngineProcess extends EventEmitter {
   }
 }
 
-module.exports = { NativeEngineProcess, buildSingBoxConfig, uniqueDomains, executable };
+
+function buildWinwsArgs(hostlistPath) {
+  return [
+    '--wf-tcp=443',
+    '--filter-tcp=443',
+    '--hostlist=' + hostlistPath,
+    '--dpi-desync=split',
+    '--dpi-desync-split-pos=1',
+  ];
+}
+
+/**
+ * Windows-only packet engine. winws uses WinDivert and must run elevated;
+ * a short-lived PowerShell runner owns the elevated child and watches a heartbeat
+ * so winws is stopped even if Wolf Tower crashes.
+ */
+class WinwsEngineProcess extends EventEmitter {
+  constructor({ resourcesDir, log = () => {} }) {
+    super();
+    this.resourcesDir = resourcesDir;
+    this.log = log;
+    this.tempDir = '';
+    this.statusPath = '';
+    this.stopPath = '';
+    this.heartbeatPath = '';
+    this.logPath = '';
+    this.pollTimer = null;
+    this.stopping = false;
+    this.logOffset = 0;
+    this.logErrOffset = 0;
+    this.lastStatus = '';
+  }
+
+  readStatus() {
+    try { return fs.readFileSync(this.statusPath, 'utf8').replace(/^\\uFEFF/, '').trim(); } catch (_) { return ''; }
+  }
+
+  tailLog(file, offsetKey) {
+    try {
+      const data = fs.readFileSync(file);
+      const key = offsetKey === 'out' ? 'logOffset' : 'logErrOffset';
+      const chunk = data.subarray(this[key]);
+      this[key] = data.length;
+      if (chunk.length) String(chunk).split(/\\r?\\n/).filter(Boolean).forEach((line) => this.log('winws: ' + line));
+    } catch (_) {}
+  }
+
+  startPolling() {
+    this.pollTimer = setInterval(() => {
+      this.tailLog(this.logPath, 'out');
+      this.tailLog(this.logPath + '.err', 'err');
+      const status = this.readStatus();
+      if (status && status !== this.lastStatus) {
+        this.lastStatus = status;
+        if (status === 'stopped' && !this.stopping) this.emit('exit', null);
+        if (status.startsWith('error:') && !this.stopping) {
+          this.log(status);
+          this.emit('exit', null);
+        }
+      }
+    }, 400);
+  }
+
+  async start(selection) {
+    if (process.platform !== 'win32') {
+      this.log('zapret winws доступен только в Windows.');
+      return false;
+    }
+    const binDir = path.join(this.resourcesDir, 'bin', 'win32');
+    for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll']) {
+      if (!fs.existsSync(path.join(binDir, name))) {
+        this.log('В сборке отсутствует компонент WinDivert: ' + name);
+        return false;
+      }
+    }
+    const domains = uniqueDomains(selection);
+    if (!domains.length) {
+      this.log('Для winws не выбраны домены сервисов.');
+      return false;
+    }
+    this.tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wolf-tower-winws-'));
+    const hostlist = path.join(this.tempDir, 'hosts.txt');
+    const argsPath = path.join(this.tempDir, 'args.json');
+    this.stopPath = path.join(this.tempDir, 'stop');
+    this.heartbeatPath = path.join(this.tempDir, 'heartbeat');
+    this.statusPath = path.join(this.tempDir, 'status.txt');
+    this.logPath = path.join(this.tempDir, 'winws.log');
+    fs.writeFileSync(hostlist, domains.join('\\n') + '\\n', 'utf8');
+    fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist)), 'utf8');
+    fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
+
+    const runner = path.join(__dirname, 'winws-runner.ps1');
+    const command = [
+      '$ErrorActionPreference = "Stop"',
+      '$argLine = \'-NoProfile -ExecutionPolicy Bypass -File "' + "' + $env:WT_RUNNER + '" + '" -BinDir "' + "' + $env:WT_BIN_DIR + '" + '" -ArgsFile "' + "' + $env:WT_ARGS_FILE + '" + '" -StopFile "' + "' + $env:WT_STOP_FILE + '" + '" -HeartbeatFile "' + "' + $env:WT_HEARTBEAT_FILE + '" + '" -StatusFile "' + "' + $env:WT_STATUS_FILE + '" + '" -LogFile "' + "' + $env:WT_LOG_FILE + '" + '"\'',
+      "Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $argLine",
+    ].join('; ');
+    try {
+      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+        windowsHide: true,
+        timeout: 30000,
+        env: {
+          ...process.env,
+          WT_RUNNER: runner,
+          WT_BIN_DIR: binDir,
+          WT_ARGS_FILE: argsPath,
+          WT_STOP_FILE: this.stopPath,
+          WT_HEARTBEAT_FILE: this.heartbeatPath,
+          WT_STATUS_FILE: this.statusPath,
+          WT_LOG_FILE: this.logPath,
+        },
+        stdio: 'pipe',
+      });
+    } catch (e) {
+      this.lastError = String(e.stderr || e.message).trim();
+      this.log('Не удалось запросить права администратора для WinDivert: ' + this.lastError);
+      this.cleanup();
+      return false;
+    }
+
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const status = this.readStatus();
+      if (status.startsWith('running:')) {
+        this.log('winws запущен с правами администратора, PID ' + status.slice(8));
+        this.startPolling();
+        return true;
+      }
+      if (status.startsWith('error:')) {
+        this.lastError = status.slice(6);
+        this.log('winws: ' + this.lastError);
+        this.cleanup();
+        return false;
+      }
+      await sleep(250);
+    }
+    this.lastError = 'не получено подтверждение запуска winws; проверьте запрос UAC';
+    this.log(this.lastError);
+    await this.stop();
+    return false;
+  }
+
+  async stop() {
+    this.stopping = true;
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    this.pollTimer = null;
+    try { fs.writeFileSync(this.stopPath, 'stop'); } catch (_) {}
+    const deadline = Date.now() + 7000;
+    while (Date.now() < deadline) {
+      if (this.readStatus() === 'stopped') break;
+      await sleep(200);
+    }
+    this.cleanup();
+    this.stopping = false;
+  }
+
+  cleanup() {
+    if (this.tempDir) {
+      try { fs.rmSync(this.tempDir, { recursive: true, force: true }); } catch (_) {}
+      this.tempDir = '';
+    }
+  }
+}
+
+module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildWinwsArgs, uniqueDomains, executable };
