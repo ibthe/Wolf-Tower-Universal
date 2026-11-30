@@ -6,7 +6,7 @@ function buildReport({ version, config, enabled, strategyFor, probeReport, port,
   lines.push(`Wolf Tower ${version} (компьютер)`);
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
   lines.push(`Защита запущена: ${running}, движок: ${engineMode}, порт SOCKS: ${port || '-'}`);
-  if (engineMode === 'zapret-winws') {
+  if (engineMode.startsWith('zapret-winws')) {
     lines.push('Маршрутизация: WinDivert packet filter; выбранные домены из hostlist, TCP/443 и QUIC Initial.');
     lines.push('Транспорт: zapret winws перехватывает и изменяет TCP-пакеты на уровне Windows; для запуска требуется UAC/администратор.');
     lines.push('QUIC: обрабатывается только Initial через fake; произвольный UDP/STUN и UDP-звонки не обрабатываются.');
