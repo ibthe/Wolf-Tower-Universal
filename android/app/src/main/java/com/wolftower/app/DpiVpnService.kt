@@ -154,7 +154,7 @@ class DpiVpnService : VpnService() {
         appendLog("Способ обхода: ${Engines.label(engine)}")
 
         // Для ByeDPI/tpws sing-box становится единым UDP-aware входом: TCP уходит в локальный TCP-прокси,
-        // UDP — в отдельный direct/WARP outbound. Старый DoH SOCKS shim в этой схеме не используется.
+        // UDP — в отдельный direct/WARP outbound. Для ByeDPI основной TCP-маршрут проходит через DoH SOCKS shim.
         val tcpOnlyEngine = engine == Engines.BYEDPI || engine == Engines.TPWS
         val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine) && !tcpOnlyEngine
         sessionOverrides.clear()
@@ -199,8 +199,24 @@ class DpiVpnService : VpnService() {
             val serviceRoutes = dedicated.mapNotNull { (profile, _) ->
                 extraPorts[profile.id]?.let { Triple(profile.id, profile.domains, it) }
             }
+            // Только основной TCP outbound ByeDPI идёт через DoH shim. Выделенные маршруты
+            // сервисов без SNI (в частности WhatsApp) остаются отдельными SOCKS outbounds.
+            var tcpProxyPort = byePort
+            if (engine == Engines.BYEDPI) {
+                val mainShim = DohSocksShim(
+                    Ports.free(), byePort, ::appendLog,
+                    allowSystemDnsFallback = false,
+                )
+                if (!mainShim.start()) {
+                    fail(tr("DoH-прокси не запустился"))
+                    return
+                }
+                shim = mainShim
+                tcpProxyPort = mainShim.port
+                appendLog("Основной TCP-маршрут: sing-box -> DoH SOCKS :$tcpProxyPort -> ByeDPI :$byePort")
+            }
             val router = LocalProcess("sing-box-transport-router")
-            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, byePort, engine, router, ::appendLog, serviceRoutes)) {
+            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, tcpProxyPort, engine, router, ::appendLog, serviceRoutes)) {
                 fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
                 return
             }
@@ -538,6 +554,8 @@ class DpiVpnService : VpnService() {
         if (fp == "none" || fp == currentFp) return
         currentFp = fp
         appendLog("Сеть сменилась: ${NetId.describe(this)}")
+        // DoH-адреса и список временно недоступных IP привязаны к предыдущей сети.
+        shim?.clearNetworkCache()
         when (activeEngine) {
             // стратегии для новой сети берутся из памяти, если для неё уже подбирали
             Engines.BYEDPI -> restartByeDpi()
