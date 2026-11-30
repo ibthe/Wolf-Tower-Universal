@@ -32,7 +32,7 @@ jobs:
           make clean
           make CC="clang -arch arm64"
           file ciadpi
-          lipo -verify_arch arm64 ciadpi
+          lipo ciadpi -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: ciadpi-macos
