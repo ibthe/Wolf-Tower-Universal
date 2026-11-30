@@ -10,6 +10,8 @@ for name in winws.exe WinDivert.dll WinDivert64.sys cygwin1.dll; do
   curl --fail --location --retry 3 "$BASE/$name" -o "$OUT/$name"
   test -s "$OUT/$name"
 done
+curl --fail --location --retry 3 "$BASE/files/quic_initial_www_google_com.bin" -o "$OUT/quic_initial_www_google_com.bin"
+test -s "$OUT/quic_initial_www_google_com.bin"
 printf 'zapret winws bundle commit: %s\n' "$ZAPRET_WIN_BUNDLE_COMMIT" > "$OUT/ZAPRET-WIN-BUNDLE.txt"
 mkdir -p "$ROOT/native-out/licenses"
 curl --fail --location --retry 3 "https://raw.githubusercontent.com/basil00/WinDivert/v2.2.2/LICENSE" -o "$ROOT/native-out/licenses/WinDivert-LICENSE.txt"
