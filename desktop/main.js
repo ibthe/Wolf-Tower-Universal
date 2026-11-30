@@ -310,11 +310,16 @@ ipcMain.handle('lang:set', (_e, code) => {
   return true;
 });
 ipcMain.handle('licenses:get', () => {
+  let text = '';
+  try { text = fs.readFileSync(path.join(resourcesDir, 'third_party_licenses.txt'), 'utf8'); } catch (_) {}
+  const dir = path.join(resourcesDir, 'native_licenses');
   try {
-    return fs.readFileSync(path.join(resourcesDir, 'third_party_licenses.txt'), 'utf8');
-  } catch (_) {
-    return tr('Не удалось прочитать файл лицензий');
-  }
+    for (const name of fs.readdirSync(dir).sort()) {
+      const file = path.join(dir, name);
+      if (fs.statSync(file).isFile()) text += '\\n\\n===== ' + name + ' =====\\n' + fs.readFileSync(file, 'utf8');
+    }
+  } catch (_) {}
+  return text || tr('Не удалось прочитать файл лицензий');
 });
 ipcMain.handle('diag:copy', () => {
   const text = buildReport({
