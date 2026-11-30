@@ -53,6 +53,12 @@
     </div>
 
     <section class="card">
+      <h2 data-i18n>Движок обхода</h2>
+      <select id="engineSelect" class="full"></select>
+      <div class="muted small" data-i18n>tpws и sing-box работают только с TCP. Для UDP, QUIC и звонков нужен отдельный сетевой туннель.</div>
+    </section>
+
+    <section class="card">
       <h2 data-i18n>Стратегия обхода</h2>
       <div class="muted small" data-i18n>Для каждого сервиса подбирается свой вариант. Проверка YouTube учитывает и скорость: замедление, при котором страница открывается, но медленно, не засчитывается как успех.</div>
       <button id="probeBtn" class="btn ghost full" data-i18n>Подобрать автоматически</button>
