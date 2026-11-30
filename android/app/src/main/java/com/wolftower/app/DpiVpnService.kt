@@ -12,8 +12,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.VpnService
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.service.quicksettings.TileService
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,7 +43,6 @@ class DpiVpnService : VpnService() {
     }
 
     private val lock = Any()
-    private val main = Handler(Looper.getMainLooper())
     /** Все блокирующие операции запуска/остановки выполняются последовательно вне UI-потока. */
     private val lifecycleExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "wt-vpn-lifecycle").apply { isDaemon = true }
