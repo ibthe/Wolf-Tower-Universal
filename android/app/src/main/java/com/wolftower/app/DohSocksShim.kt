@@ -391,9 +391,7 @@ class DohSocksShim(
             }
             val port = ((portBytes[0].toInt() and 0xff) shl 8) or (portBytes[1].toInt() and 0xff)
             val name = host ?: rawAddr!!.joinToString(".") { (it.toInt() and 0xff).toString() }
-            if (host == null) {
-                cgnatMapDnsDiagnosis(name)?.let { note("hev-mapdns:$name", 15_000, it) }
-            }
+            cgnatMapDnsDiagnosis(name)?.let { note("hev-mapdns:$name", 15_000, it) }
 
             val dnsStarted = System.nanoTime()
             val ips = candidateIps(name)
