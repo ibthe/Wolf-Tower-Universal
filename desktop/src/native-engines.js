@@ -238,11 +238,15 @@ class WinwsEngineProcess extends EventEmitter {
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
 
     const runner = path.join(__dirname, 'winws-runner.ps1');
-    const command = [
-      '$ErrorActionPreference = "Stop"',
-      '$argLine = \'-NoProfile -ExecutionPolicy Bypass -File "' + "' + $env:WT_RUNNER + '" + '" -BinDir "' + "' + $env:WT_BIN_DIR + '" + '" -ArgsFile "' + "' + $env:WT_ARGS_FILE + '" + '" -StopFile "' + "' + $env:WT_STOP_FILE + '" + '" -HeartbeatFile "' + "' + $env:WT_HEARTBEAT_FILE + '" + '" -StatusFile "' + "' + $env:WT_STATUS_FILE + '" + '" -LogFile "' + "' + $env:WT_LOG_FILE + '" + '"\'',
-      "Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $argLine",
-    ].join('; ');
+    const command = `
+      $ErrorActionPreference = "Stop";
+      $runnerArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $env:WT_RUNNER,
+        "-BinDir", $env:WT_BIN_DIR, "-ArgsFile", $env:WT_ARGS_FILE,
+        "-StopFile", $env:WT_STOP_FILE, "-HeartbeatFile", $env:WT_HEARTBEAT_FILE,
+        "-StatusFile", $env:WT_STATUS_FILE, "-LogFile", $env:WT_LOG_FILE);
+      $argLine = ($runnerArgs | ForEach-Object { '"' + $_ + '"' }) -join " ";
+      Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList $argLine
+    `;
     try {
       execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
         windowsHide: true,
