@@ -121,7 +121,6 @@ jobs:
         if: runner.os == 'macOS'
       - run: npm ci
       - run: node test/run.js
-        continue-on-error: true
       - run: node test/ci-smoke.js
         continue-on-error: true
       - uses: actions/upload-artifact@v4
