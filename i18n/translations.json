@@ -570,5 +570,17 @@
   "Индивидуальные стратегии и автоматический подбор по сервисам доступны в режиме ByeDPI. tpws и sing-box используют собственную общую стратегию для выбранных доменов.": {
     "en": "Per-service strategies and automatic selection are available in ByeDPI mode. tpws and sing-box use one engine strategy for the selected domains.",
     "ce": "Декъашхойн стратегеш а, автоматически таллар а ByeDPI режимехь ю. tpws а, sing-box а таллархойн доменашна юкъара стратеги лелош бу."
+  },
+  "zapret tpws": {
+    "en": "zapret tpws",
+    "ce": "zapret tpws"
+  },
+  "sing-box: фрагментация TLS-записей": {
+    "en": "sing-box: TLS record fragmentation",
+    "ce": "sing-box: TLS record fragmentation"
+  },
+  "sing-box: фрагментация TLS": {
+    "en": "sing-box: TLS fragmentation",
+    "ce": "sing-box: TLS fragmentation"
   }
 }
