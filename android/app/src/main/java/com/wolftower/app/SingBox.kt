@@ -57,6 +57,9 @@ data class WarpAccount(
 
 /** Конфигурации sing-box: локальный SOCKS5 (mixed) на 127.0.0.1, дальше прямой выход с фрагментацией TLS или WARP. */
 object SingBoxConfig {
+    /** DNS uses the WARP endpoint only when UDP is routed through WARP; direct UDP needs no explicit detour. */
+    internal fun dnsDetourForUdp(udpViaWarp: Boolean): String? = if (udpViaWarp) "udp-warp" else null
+
     private fun obj(vararg p: Pair<String, Any?>): JSONObject {
         val o = JSONObject()
         for ((k, v) in p) o.put(k, v)
@@ -156,7 +159,7 @@ object SingBoxConfig {
         rules.put(obj("network" to "udp", "action" to "route", "outbound" to udpTag))
         return obj(
             "log" to log(),
-            "dns" to dns(dnsChoice, if (udpViaWarp) "udp-warp" else null),
+            "dns" to dns(dnsChoice, dnsDetourForUdp(udpViaWarp)),
             "inbounds" to arr(inbound(inboundPort)),
             "outbounds" to outbounds,
             "endpoints" to endpoints,
