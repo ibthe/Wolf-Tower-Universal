@@ -300,6 +300,16 @@ class WinwsEngineProcess extends EventEmitter {
       if (status.startsWith('error:')) {
         this.lastError = status.slice(6);
         this.log('winws: ' + this.lastError);
+        this.tailLog(this.logPath, 'out');
+        this.tailLog(this.logPath + '.err', 'err');
+        this.cleanup();
+        return false;
+      }
+      if (status === 'stopped') {
+        this.lastError = 'winws завершился сразу после запуска; проверьте журнал и совместимость WinDivert';
+        this.tailLog(this.logPath, 'out');
+        this.tailLog(this.logPath + '.err', 'err');
+        this.log(this.lastError);
         this.cleanup();
         return false;
       }
