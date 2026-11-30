@@ -18,7 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4 } = require('../src/dohsocks');
-const { buildSingBoxConfig, uniqueDomains } = require('../src/native-engines');
+const { buildSingBoxConfig, buildWinwsArgs, uniqueDomains } = require('../src/native-engines');
 
 let passed = 0;
 const results = [];
@@ -194,6 +194,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (user strategy)');
     assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null, 'маршрут Instagram не меняется');
+  });
+
+  await test('Windows zapret winws: packet filters are scoped to selected HTTPS domains', () => {
+    const args = buildWinwsArgs('C:\\\\Temp\\\\wolf hosts.txt');
+    assert(args.includes('--wf-tcp=443'));
+    assert(args.includes('--filter-tcp=443'));
+    assert(args.includes('--hostlist=C:\\\\Temp\\\\wolf hosts.txt'));
+    assert(args.includes('--dpi-desync=split'));
+    assert(args.includes('--dpi-desync-split-pos=1'));
+    assert(!args.some((x) => x.includes('--wf-udp')));
   });
 
   await test('desktop native engines: sing-box record/fragment are domain-scoped and tpws is not any-protocol', () => {
