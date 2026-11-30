@@ -6,6 +6,7 @@ on:
       - "desktop/**"
       - "profiles/**"
       - "third_party/byedpi/**"
+      - "tools/native/**"
       - ".github/workflows/desktop.yml"
 
 jobs:
@@ -38,8 +39,59 @@ jobs:
           name: ciadpi-macos
           path: third_party/byedpi/ciadpi
 
+  native-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: git make mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib
+          path-type: inherit
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.8"
+      - name: Fetch pinned native sources
+        shell: msys2 {0}
+        run: bash tools/native/fetch_sources.sh
+      - name: Build zapret tpws (Windows x64)
+        shell: msys2 {0}
+        run: bash tools/native/build_tpws_desktop.sh windows amd64 desktop/resources/bin/win32
+      - name: Build sing-box (Windows x64)
+        shell: msys2 {0}
+        run: bash tools/native/build_singbox_desktop.sh windows amd64 desktop/resources/bin/win32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-windows
+          path: desktop/resources/bin/win32/*
+
+  native-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.8"
+      - name: Fetch pinned native sources
+        run: bash tools/native/fetch_sources.sh
+      - name: Build zapret tpws (Apple Silicon)
+        run: bash tools/native/build_tpws_desktop.sh darwin arm64 desktop/resources/bin/darwin
+      - name: Build sing-box (Apple Silicon)
+        run: bash tools/native/build_singbox_desktop.sh darwin arm64 desktop/resources/bin/darwin
+      - name: Verify native architectures
+        run: |
+          file desktop/resources/bin/darwin/tpws
+          file desktop/resources/bin/darwin/sing-box
+          lipo desktop/resources/bin/darwin/tpws -verify_arch arm64
+          lipo desktop/resources/bin/darwin/sing-box -verify_arch arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-macos
+          path: desktop/resources/bin/darwin/*
+
   windows:
-    needs: byedpi-windows
+    needs: [byedpi-windows, native-windows]
     runs-on: windows-latest
     defaults:
       run:
@@ -55,7 +107,13 @@ jobs:
         with:
           name: ciadpi-windows
           path: desktop/resources/bin/win32
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-windows
+          path: desktop/resources/bin/win32
       - run: npm ci
+      - run: npm test
+      - run: resources/bin/win32/sing-box.exe version
       - run: npm run dist:win
       - uses: actions/upload-artifact@v4
         with:
@@ -63,7 +121,7 @@ jobs:
           path: desktop/dist/*.exe
 
   macos:
-    needs: byedpi-macos
+    needs: [byedpi-macos, native-macos]
     runs-on: macos-latest
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
@@ -81,8 +139,14 @@ jobs:
         with:
           name: ciadpi-macos
           path: desktop/resources/bin/darwin
-      - run: chmod +x resources/bin/darwin/ciadpi
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-macos
+          path: desktop/resources/bin/darwin
+      - run: chmod +x resources/bin/darwin/*
       - run: npm ci
+      - run: npm test
+      - run: resources/bin/darwin/sing-box version
       - run: npm run dist:mac
       - uses: actions/upload-artifact@v4
         with:
@@ -90,17 +154,18 @@ jobs:
           path: desktop/dist/*.dmg
 
   smoke:
-    # Проверка Windows и Apple Silicon macOS: запуск ciadpi, SOCKS5, HTTPS, системный прокси (Windows)
-    needs: [byedpi-windows, byedpi-macos]
+    needs: [byedpi-windows, byedpi-macos, native-windows, native-macos]
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            artifact: ciadpi-windows
+            bye: ciadpi-windows
+            native: native-windows
             dir: win32
           - os: macos-latest
-            artifact: ciadpi-macos
+            bye: ciadpi-macos
+            native: native-macos
             dir: darwin
     runs-on: ${{ matrix.os }}
     defaults:
@@ -115,12 +180,16 @@ jobs:
           cache-dependency-path: desktop/package-lock.json
       - uses: actions/download-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ matrix.bye }}
           path: desktop/resources/bin/${{ matrix.dir }}
-      - run: chmod +x resources/bin/darwin/ciadpi
-        if: runner.os == 'macOS'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ matrix.native }}
+          path: desktop/resources/bin/${{ matrix.dir }}
+      - if: runner.os == 'macOS'
+        run: chmod +x resources/bin/darwin/*
       - run: npm ci
-      - run: node test/run.js
+      - run: npm test
       - run: node test/ci-smoke.js
         continue-on-error: true
       - uses: actions/upload-artifact@v4
