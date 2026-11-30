@@ -26,6 +26,13 @@ function uniqueDomains(selection) {
   return [...new Set(selection.filter((x) => x.strategy !== 'none').flatMap((x) => x.profile.domains || []).map((x) => String(x).toLowerCase()).filter((x) => /^[a-z0-9.-]+$/.test(x)))];
 }
 
+function buildTpwsArgs(port, mode = 'tpws') {
+  if (!['tpws', 'tpws-disorder'].includes(mode)) throw new Error('Неизвестная стратегия tpws: ' + mode);
+  const args = ['--socks', '--bind-addr=127.0.0.1', '--port=' + port, '--split-pos=1'];
+  if (mode === 'tpws-disorder') args.push('--disorder');
+  return args;
+}
+
 /** sing-box 1.12.x config for a local mixed SOCKS inbound and domain-scoped TLS fragmentation. */
 function buildSingBoxConfig(port, domains, mode) {
   if (!['record-fragment', 'tls-fragment'].includes(mode)) throw new Error('Неизвестный режим sing-box: ' + mode);
@@ -67,12 +74,12 @@ class NativeEngineProcess extends EventEmitter {
   }
 
   command(port, selection) {
-    if (this.mode === 'tpws') {
+    if (this.mode === 'tpws' || this.mode === 'tpws-disorder') {
       const bin = executable(this.resourcesDir, 'tpws');
       if (!fs.existsSync(bin)) throw new Error('В сборке отсутствует zapret tpws: ' + bin);
       this.prepareBinary(bin);
       // Без --split-any-protocol: tpws обрабатывает распознанные HTTP/TLS, не портит произвольные TCP-протоколы.
-      return { bin, args: ['--socks', '--bind-addr=127.0.0.1', '--port=' + port, '--split-pos=1'] };
+      return { bin, args: buildTpwsArgs(port, this.mode) };
     }
     const bin = executable(this.resourcesDir, 'sing-box');
     if (!fs.existsSync(bin)) throw new Error('В сборке отсутствует sing-box: ' + bin);
@@ -353,4 +360,4 @@ class WinwsEngineProcess extends EventEmitter {
   }
 }
 
-module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildWinwsArgs, uniqueDomains, executable };
+module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, executable };
