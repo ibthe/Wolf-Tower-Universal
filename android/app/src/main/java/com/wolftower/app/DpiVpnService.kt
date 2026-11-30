@@ -403,7 +403,15 @@ class DpiVpnService : VpnService() {
                         timeoutMs = 6000,
                         minBytes = p.probeMinBytes,
                         budgetMs = p.probeBudgetMs,
-                    )
+                    ).also { result ->
+                        if (p.id == "youtube") {
+                            appendLog(
+                                "YouTube probe $host: SOCKS/DNS+TCP=${result.socksConnectMs}ms, " +
+                                    "TLS=${result.tlsHandshakeMs}ms, HTTP first byte=${result.firstByteMs}ms, " +
+                                    "stage=${result.stage}",
+                            )
+                        }
+                    }
                 }
             }
             jobs.map { (host, future) ->
