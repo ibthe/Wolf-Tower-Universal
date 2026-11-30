@@ -1,11 +1,11 @@
 const os = require('os');
 
 /** Текст диагностики для поддержки. Без IP-адресов, трафика и самого ключа. */
-function buildReport({ version, config, enabled, strategyFor, probeReport, port, running, logs }) {
+function buildReport({ version, config, enabled, strategyFor, probeReport, port, running, logs, engineMode = 'byedpi' }) {
   const lines = [];
   lines.push(`Wolf Tower ${version} (компьютер)`);
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
-  lines.push(`Защита запущена: ${running}, порт SOCKS: ${port || '-'}`);
+  lines.push(`Защита запущена: ${running}, движок: ${engineMode}, порт SOCKS: ${port || '-'}`);
   lines.push('Маршрутизация: системный PAC-прокси; охват зависит от поддержки системного прокси приложением');
   lines.push('Транспорт: Desktop использует системный PAC + SOCKS5 + DoH-переходник; это не IP-туннель и не перехватывает произвольные UDP-пакеты.');
   lines.push('UDP: UNSUPPORTED в текущем Desktop PAC-режиме; DoH SOCKS-переходник отклоняет UDP ASSOCIATE. QUIC/STUN/UDP-звонки не маршрутизируются через Wolf Tower.');
