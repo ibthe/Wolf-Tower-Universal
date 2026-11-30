@@ -358,6 +358,11 @@ class Engine extends EventEmitter {
       this.log('Неизвестный движок: ' + mode);
       return false;
     }
+    const activeSelection = selection.filter((s) => s.strategy !== 'none');
+    if (!activeSelection.length) {
+      this.log('Для выбранного движка включите хотя бы одну стратегию сервиса.');
+      return false;
+    }
     const preferred = this.store.get('socksPort', 18080);
     const port = (await canListen(preferred)) ? preferred : await freePort();
     if (port !== preferred) this.log(`Порт ${preferred} занят, используется ${port}`);
@@ -367,7 +372,7 @@ class Engine extends EventEmitter {
       mode,
       log: (m) => this.log(m),
     });
-    if (!(await proc.start(port, selection))) return false;
+    if (!(await proc.start(port, activeSelection))) return false;
     this.nativeProc = proc;
 
     const front = new DohSocks({ upstreamPort: port, log: (m) => this.log(m) });
@@ -376,7 +381,7 @@ class Engine extends EventEmitter {
       this.front = front;
       this.socksPort = front.port;
       await this.pac.start();
-      this.pac.update(selection.flatMap((s) => s.profile.domains), front.port);
+      this.pac.update(activeSelection.flatMap((s) => s.profile.domains), front.port);
       let state = await sysproxy.check(this.pac.url);
       if (!state.ok) {
         await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
