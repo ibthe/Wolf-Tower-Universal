@@ -47,6 +47,15 @@ function snapshot() {
   }
   return {
     platform: process.platform,
+    engineMode: store.get('desktopEngine', 'byedpi'),
+    engineModes: [
+      { id: 'byedpi', label: 'ByeDPI' },
+      ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'tpws.exe' : 'tpws')) ? [{ id: 'tpws', label: 'zapret tpws' }] : []),
+      ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'sing-box.exe' : 'sing-box')) ? [
+        { id: 'singbox-record', label: 'sing-box: TLS record fragments' },
+        { id: 'singbox-fragment', label: 'sing-box: TLS fragments' },
+      ] : []),
+    ],
     running: engine.running,
     busy,
     lang: i18n.getLang(),
@@ -272,6 +281,17 @@ ipcMain.handle('profile:enabled', (_e, id, on) => {
   if (engine.running || !config.profiles.some((p) => p.id === id)) return false;
   const cur = enabledIds().filter((x) => x !== id);
   store.set('enabled', on ? [...cur, id] : cur);
+  pushState();
+  return true;
+});
+ipcMain.handle('engine:set', (_e, mode) => {
+  if (engine.running || !['byedpi', 'tpws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
+  if (mode !== 'byedpi') {
+    const file = mode === 'tpws' ? 'tpws' : 'sing-box';
+    const bin = path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? file + '.exe' : file);
+    if (!fs.existsSync(bin)) return false;
+  }
+  store.set('desktopEngine', mode);
   pushState();
   return true;
 });
