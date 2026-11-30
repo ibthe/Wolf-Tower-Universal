@@ -30,7 +30,7 @@ async function socksHandshake(port) {
   const modes = process.platform === 'darwin' ? ['tpws', 'tpws-disorder', 'singbox-record', 'singbox-fragment'] : ['singbox-record', 'singbox-fragment'];
   for (const mode of modes) {
     const port = await freePort();
-    const proc = new NativeEngineProcess({ resourcesDir, mode, log: (line) => process.stdout.write(line + '\\n') });
+    const proc = new NativeEngineProcess({ resourcesDir, mode, log: (line) => process.stdout.write(line + '\n') });
     try {
       assert(await proc.start(port, selection), mode + ': ' + proc.lastError);
       await socksHandshake(port);
