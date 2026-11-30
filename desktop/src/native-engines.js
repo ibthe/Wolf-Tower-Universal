@@ -253,6 +253,8 @@ class WinwsEngineProcess extends EventEmitter {
     fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample)), 'utf8');
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
 
+    this.log('Запрашиваю UAC для WinDivert. Разрешите запуск драйвера, чтобы включить zapret winws.');
+    this.log('WinDivert перехватывает выбранные домены на уровне сетевых пакетов; сторонние VPN и другие packet-filter драйверы могут конфликтовать.');
     const runner = path.join(this.resourcesDir, 'winws-runner.ps1');
     const command = `
       $ErrorActionPreference = "Stop";
