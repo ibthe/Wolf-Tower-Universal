@@ -10,6 +10,29 @@ const sysproxy = require('./sysproxy');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Маршруты для доменов, которым нужна отдельная стратегия:
+ * - googlevideo: TLS-видеопоток отделён от интерфейса YouTube;
+ * - WhatsApp Web: HTTPS отделён от Noise-трафика WhatsApp-чата.
+ * Стратегии намеренно фиксированы как диагностические профили, не меняя выбор пользователя
+ * для основного трафика YouTube/WhatsApp.
+ */
+function buildRouteSpecs(selection) {
+  const active = selection.filter((s) => s.strategy !== 'none');
+  const routes = [];
+  if (active.some((s) => s.profile.id === 'youtube')) {
+    routes.push({ name: 'YouTube video CDN (chain-oob)', domains: ['googlevideo.com'], strategy: 'chain-oob' });
+  }
+  const whatsapp = active.find((s) => s.profile.id === 'whatsapp');
+  if (whatsapp) {
+    routes.push({ name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me', 'static.whatsapp.net'], strategy: 'chain-oob' });
+    if (active.length > 1) {
+      routes.push({ name: 'WhatsApp chat (user strategy)', domains: ['whatsapp.net'], strategy: whatsapp.strategy });
+    }
+  }
+  return routes;
+}
+
 function binaryPath(resourcesDir) {
   const name = process.platform === 'win32' ? 'ciadpi.exe' : 'ciadpi';
   return path.join(resourcesDir, 'bin', process.platform, name);
@@ -237,19 +260,19 @@ class Engine extends EventEmitter {
     this.bye = bye;
 
     const routes = [];
-    for (const d of dedicated) {
+    for (const spec of buildRouteSpecs(sel)) {
       const dport = await freePort();
       const extra = new ByeDpi(this.bin);
-      extra.on('log', (l) => this.log(`byedpi (${d.profile.name}): ` + l));
-      if (!(await extra.start(dport, [...BASE, ...forName(d.strategy)]))) {
-        this.log(`Не удалось запустить отдельный ByeDPI для ${d.profile.name}`);
+      extra.on('log', (l) => this.log(`byedpi (${spec.name}): ` + l));
+      if (!(await extra.start(dport, [...BASE, ...forName(spec.strategy)]))) {
+        this.log(`Не удалось запустить отдельный маршрут ${spec.name}`);
         await this.stopExtras();
         await bye.stop();
         this.bye = null;
         return false;
       }
       this.extra.push(extra);
-      routes.push({ name: d.profile.name, domains: d.profile.domains.map((x) => x.toLowerCase()), port: dport });
+      routes.push({ name: spec.name, domains: spec.domains.map((x) => x.toLowerCase()), port: dport });
     }
 
     // Браузер ходит не прямо в ByeDPI, а через переходник: он сам определяет адрес домена через DNS-over-HTTPS.
@@ -362,4 +385,4 @@ class Engine extends EventEmitter {
   }
 }
 
-module.exports = { Engine, ByeDpi, binaryPath, freePort, canListen };
+module.exports = { Engine, ByeDpi, binaryPath, freePort, canListen, buildRouteSpecs };
