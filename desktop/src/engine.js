@@ -7,6 +7,7 @@ const { buildGroups, enabledIds, supported, BASE, forName } = require('./profile
 const { PacServer } = require('./pac');
 const { DohSocks } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
+const { NativeEngineProcess } = require('./native-engines');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -208,6 +209,7 @@ class Engine extends EventEmitter {
     this.extra = []; // отдельные ByeDPI для сервисов без SNI (match_all), когда включено несколько сервисов
     this.running = false;
     this.socksPort = 0;
+    this.nativeProc = null;
   }
 
   log(msg) {
@@ -245,6 +247,8 @@ class Engine extends EventEmitter {
       return false;
     }
     this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
+    const engineMode = this.store.get('desktopEngine', 'byedpi');
+    if (engineMode !== 'byedpi') return this.startNative(sel, engineMode);
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
     // домены сервиса по имени (имя известно до подключения, в отличие от трафика без SNI).
@@ -347,6 +351,64 @@ class Engine extends EventEmitter {
     return true;
   }
 
+  /** Запуск нативного TCP-движка через общий DoH SOCKS + PAC слой. */
+  async startNative(selection, mode) {
+    if (!['tpws', 'singbox-record', 'singbox-fragment'].includes(mode)) {
+      this.log('Неизвестный движок: ' + mode);
+      return false;
+    }
+    const preferred = this.store.get('socksPort', 18080);
+    const port = (await canListen(preferred)) ? preferred : await freePort();
+    if (port !== preferred) this.log(`Порт ${preferred} занят, используется ${port}`);
+
+    const proc = new NativeEngineProcess({
+      resourcesDir: path.dirname(path.dirname(this.bin)),
+      mode,
+      log: (m) => this.log(m),
+    });
+    if (!(await proc.start(port, selection))) return false;
+    this.nativeProc = proc;
+
+    const front = new DohSocks({ upstreamPort: port, log: (m) => this.log(m) });
+    try {
+      await front.start();
+      this.front = front;
+      this.socksPort = front.port;
+      await this.pac.start();
+      this.pac.update(selection.flatMap((s) => s.profile.domains), front.port);
+      let state = await sysproxy.check(this.pac.url);
+      if (!state.ok) {
+        await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
+        state = await sysproxy.check(this.pac.url);
+      }
+      if (!state.ok) throw new Error('система не приняла настройку прокси (' + state.detail + ')');
+    } catch (e) {
+      this.log('Не удалось включить ' + mode + ': ' + e.message);
+      this.pac.update([], 0);
+      await this.stopFront();
+      await proc.stop();
+      this.nativeProc = null;
+      return false;
+    }
+
+    proc.once('exit', () => {
+      if (this.nativeProc !== proc || !this.running) return;
+      this.log(mode + ' неожиданно остановился, защита выключена');
+      this.running = false;
+      this.pac.update([], 0);
+      this.stopFront();
+      proc.stop();
+      this.nativeProc = null;
+      this.emit('changed');
+    });
+    this.running = true;
+    this.log(`Защита включена: ${mode}; SOCKS5 127.0.0.1:${front.port} -> ${mode} :${port}`);
+    if (mode === 'tpws') this.log('Ограничение tpws: только TCP; UDP/QUIC и UDP-звонки не проходят через этот движок.');
+    if (mode.startsWith('singbox')) this.log('sing-box фрагментирует TLS только для доменов выбранных сервисов; это не IP/UDP-обход.');
+    this.emit('changed');
+    return true;
+  }
+
   async stopExtras() {
     const list = this.extra;
     this.extra = [];
@@ -361,11 +423,16 @@ class Engine extends EventEmitter {
 
   /** Выключает защиту. Системная настройка PAC остаётся, но отдаёт "напрямую" для всех адресов. */
   async stop() {
-    const wasRunning = this.running || this.bye;
+    const wasRunning = this.running || this.bye || this.nativeProc;
     this.running = false;
     this.pac.update([], 0);
     await this.stopFront();
     await this.stopExtras();
+    if (this.nativeProc) {
+      const p = this.nativeProc;
+      this.nativeProc = null;
+      await p.stop();
+    }
     if (this.bye) {
       const b = this.bye;
       this.bye = null;
