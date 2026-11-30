@@ -61,10 +61,17 @@ jobs:
       - name: Build sing-box (Windows x64)
         shell: msys2 {0}
         run: bash tools/native/build_singbox_desktop.sh windows amd64 desktop/resources/bin/win32
+      - name: Collect native licenses
+        shell: msys2 {0}
+        run: bash tools/native/collect_licenses.sh
       - uses: actions/upload-artifact@v4
         with:
           name: native-windows
           path: desktop/resources/bin/win32/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-licenses-windows
+          path: native-out/licenses/*
 
   native-macos:
     runs-on: macos-latest
@@ -79,6 +86,8 @@ jobs:
         run: bash tools/native/build_tpws_desktop.sh darwin arm64 desktop/resources/bin/darwin
       - name: Build sing-box (Apple Silicon)
         run: bash tools/native/build_singbox_desktop.sh darwin arm64 desktop/resources/bin/darwin
+      - name: Collect native licenses
+        run: bash tools/native/collect_licenses.sh
       - name: Verify native architectures
         run: |
           file desktop/resources/bin/darwin/tpws
@@ -89,6 +98,10 @@ jobs:
         with:
           name: native-macos
           path: desktop/resources/bin/darwin/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-licenses-macos
+          path: native-out/licenses/*
 
   windows:
     needs: [byedpi-windows, native-windows]
@@ -111,6 +124,10 @@ jobs:
         with:
           name: native-windows
           path: desktop/resources/bin/win32
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-licenses-windows
+          path: desktop/resources/native_licenses
       - run: npm ci
       - run: npm test
       - run: resources/bin/win32/sing-box.exe version
@@ -143,6 +160,10 @@ jobs:
         with:
           name: native-macos
           path: desktop/resources/bin/darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-licenses-macos
+          path: desktop/resources/native_licenses
       - run: chmod +x resources/bin/darwin/*
       - run: npm ci
       - run: npm test
