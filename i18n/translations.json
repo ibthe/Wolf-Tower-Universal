@@ -582,5 +582,9 @@
   "sing-box: фрагментация TLS": {
     "en": "sing-box: TLS fragmentation",
     "ce": "sing-box: TLS fragmentation"
+  },
+  "Используется общий режим выбранного движка": {
+    "en": "Using the selected engine's shared mode",
+    "ce": "Лелош бу хӀокху движенан юкъара режим"
   }
 }
