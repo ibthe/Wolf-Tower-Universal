@@ -130,6 +130,7 @@ jobs:
           path: desktop/resources/native_licenses
       - run: npm ci
       - run: npm test
+      - run: npm run test:native
       - run: resources/bin/win32/sing-box.exe version
       - run: npm run dist:win
       - uses: actions/upload-artifact@v4
@@ -167,6 +168,7 @@ jobs:
       - run: chmod +x resources/bin/darwin/*
       - run: npm ci
       - run: npm test
+      - run: npm run test:native
       - run: resources/bin/darwin/sing-box version
       - run: npm run dist:mac
       - uses: actions/upload-artifact@v4
@@ -211,6 +213,7 @@ jobs:
         run: chmod +x resources/bin/darwin/*
       - run: npm ci
       - run: npm test
+      - run: npm run test:native
       - run: node test/ci-smoke.js
         continue-on-error: true
       - uses: actions/upload-artifact@v4
