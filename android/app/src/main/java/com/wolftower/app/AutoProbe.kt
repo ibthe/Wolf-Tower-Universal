@@ -124,7 +124,10 @@ object AutoProbe {
                     if (proc.start(port, StrategyArgs.BASE + StrategyArgs.forName(strategy)) { }) {
                         // Проба идёт через DNS-переходник, как рабочий режим (адреса через DoH, запасные адреса)
                         val shimPort = Ports.free()
-                        val shim = DohSocksShim(shimPort, port, { }, staggerMs = 1000)
+                        val shim = DohSocksShim(
+                            shimPort, port, { }, staggerMs = 1000,
+                            allowSystemDnsFallback = false,
+                        )
                         if (shim.start()) {
                             shims.add(shim)
                             procs.add(strategy to proc)
