@@ -478,7 +478,7 @@ class DpiVpnService : VpnService() {
     }
 
     /** Перезапускает только ByeDPI (туннель остаётся), с актуальными стратегиями. */
-    private fun restartByeDpi(): Boolean {
+    private fun restartByeDpi(changedProfileId: String): Boolean {
         val args = buildByeArgs() ?: return false
         synchronized(lock) {
             byeDpi?.stop()
@@ -489,7 +489,7 @@ class DpiVpnService : VpnService() {
             }
             byeDpi = proc
             // Отдельные ByeDPI на тех же портах (переходник ходит в них по тем же адресам), с актуальными стратегиями
-            for ((p, st) in dedicatedSelection()) {
+            for ((p, st) in dedicatedSelection().filter { it.first.id == changedProfileId }) {
                 val port = extraPorts[p.id] ?: continue
                 extraProcs[p.id]?.stop()
                 val ep = ByeDpiProcess(this)
