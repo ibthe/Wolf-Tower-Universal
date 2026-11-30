@@ -103,7 +103,9 @@ function renderServices() {
     name.textContent = p.name;
     const sub = document.createElement('span');
     sub.className = 'muted small';
-    sub.textContent = `${tr('Стратегия: ')}${strategyLabel(S.chosen[p.id])}${score}`;
+    sub.textContent = (S.engineMode || 'byedpi') === 'byedpi'
+      ? `${tr('Стратегия: ')}${strategyLabel(S.chosen[p.id])}${score}`
+      : tr('Используется общий режим выбранного движка');
     txt.append(name, sub);
     const sw = document.createElement('input');
     sw.type = 'checkbox';
@@ -228,6 +230,8 @@ function render() {
   const cur = S.chosen[profile.id];
   const byeDpiSelected = (S.engineMode || 'byedpi') === 'byedpi';
   $('engineStrategyNote').hidden = byeDpiSelected;
+  $('strategyHelp').hidden = !byeDpiSelected;
+  $('byedpiManualCard').hidden = !byeDpiSelected;
   $('probeBtn').hidden = !byeDpiSelected;
   $('probeProgress').hidden = !byeDpiSelected;
   $('probeCancel').hidden = !byeDpiSelected || !S.probe.running;
