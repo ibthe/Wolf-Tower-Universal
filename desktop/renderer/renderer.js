@@ -226,6 +226,12 @@ function render() {
 
   // ----- стратегия
   const cur = S.chosen[profile.id];
+  const byeDpiSelected = (S.engineMode || 'byedpi') === 'byedpi';
+  $('engineStrategyNote').hidden = byeDpiSelected;
+  $('probeBtn').hidden = !byeDpiSelected;
+  $('probeProgress').hidden = !byeDpiSelected;
+  $('probeCancel').hidden = !byeDpiSelected || !S.probe.running;
+  $('probeReport').hidden = !byeDpiSelected || !S.probe.report;
   $('probeBtn').disabled = S.running || S.probe.running || !chosen.length;
   $('probeProgress').textContent = S.probe.running ? S.probe.progress : '';
   $('probeCancel').hidden = !S.probe.running;
@@ -238,6 +244,11 @@ function render() {
   if (advOpen) {
     renderAdvSvc();
     renderChips(profile);
+    $('chips').hidden = !byeDpiSelected;
+    $('chipsHint').hidden = !byeDpiSelected || !((S.ranking || {})[profile.id] || []).length;
+    $('rawInput').hidden = !byeDpiSelected;
+    $('rawErr').hidden = !byeDpiSelected;
+    $('rawApply').hidden = !byeDpiSelected;
     $('rawApply').disabled = S.running;
     if (!rawTouched && cur.startsWith('raw:')) $('rawInput').value = cur.slice(4);
   }
