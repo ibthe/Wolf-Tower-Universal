@@ -26,17 +26,13 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build ciadpi (Apple Silicon + Intel)
+      - name: Build ciadpi (Apple Silicon ARM64 only)
         run: |
           cd third_party/byedpi
           make clean
           make CC="clang -arch arm64"
-          mv ciadpi ciadpi-arm64
-          make clean
-          make CC="clang -arch x86_64"
-          mv ciadpi ciadpi-x64
-          lipo -create -output ciadpi ciadpi-arm64 ciadpi-x64
-          lipo -info ciadpi
+          file ciadpi
+          lipo -verify_arch arm64 ciadpi
       - uses: actions/upload-artifact@v4
         with:
           name: ciadpi-macos
@@ -94,7 +90,7 @@ jobs:
           path: desktop/dist/*.dmg
 
   smoke:
-    # Проверка на настоящих Windows и macOS: запуск ciadpi, SOCKS5, HTTPS, системный прокси (Windows)
+    # Проверка Windows и Apple Silicon macOS: запуск ciadpi, SOCKS5, HTTPS, системный прокси (Windows)
     needs: [byedpi-windows, byedpi-macos]
     strategy:
       fail-fast: false
