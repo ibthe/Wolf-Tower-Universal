@@ -614,5 +614,13 @@
   "zapret tpws: split + disorder": {
     "en": "zapret tpws: split + disorder",
     "ce": "zapret tpws: split + disorder"
+  },
+  "zapret winws: split": {
+    "en": "zapret winws: split",
+    "ce": "zapret winws: split"
+  },
+  "zapret winws: disorder": {
+    "en": "zapret winws: disorder",
+    "ce": "zapret winws: disorder"
   }
 }
