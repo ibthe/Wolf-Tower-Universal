@@ -147,13 +147,20 @@ class NativeEngineProcess extends EventEmitter {
 }
 
 
-function buildWinwsArgs(hostlistPath) {
+function buildWinwsArgs(hostlistPath, quicSamplePath) {
   return [
     '--wf-tcp=443',
+    '--wf-udp=443',
     '--filter-tcp=443',
     '--hostlist=' + hostlistPath,
     '--dpi-desync=split',
     '--dpi-desync-split-pos=1',
+    '--new',
+    '--filter-l7=quic',
+    '--hostlist=' + hostlistPath,
+    '--dpi-desync=fake',
+    '--dpi-desync-repeats=6',
+    '--dpi-desync-fake-quic=' + quicSamplePath,
   ];
 }
 
@@ -219,7 +226,7 @@ class WinwsEngineProcess extends EventEmitter {
       return false;
     }
     const binDir = path.join(this.resourcesDir, 'bin', 'win32');
-    for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll']) {
+    for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
       if (!fs.existsSync(path.join(binDir, name))) {
         this.log('В сборке отсутствует компонент WinDivert: ' + name);
         return false;
@@ -238,7 +245,8 @@ class WinwsEngineProcess extends EventEmitter {
     this.statusPath = path.join(this.tempDir, 'status.txt');
     this.logPath = path.join(this.tempDir, 'winws.log');
     fs.writeFileSync(hostlist, domains.join('\\n') + '\\n', 'utf8');
-    fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist)), 'utf8');
+    const quicSample = path.join(binDir, 'quic_initial_www_google_com.bin');
+    fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample)), 'utf8');
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
 
     const runner = path.join(__dirname, 'winws-runner.ps1');
