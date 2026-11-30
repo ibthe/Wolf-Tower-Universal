@@ -18,7 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4 } = require('../src/dohsocks');
-const { buildSingBoxConfig, buildWinwsArgs, uniqueDomains } = require('../src/native-engines');
+const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains } = require('../src/native-engines');
 
 let passed = 0;
 const results = [];
@@ -194,6 +194,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (user strategy)');
     assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null, 'маршрут Instagram не меняется');
+  });
+
+  await test('macOS tpws: safe split and split-disorder strategies', () => {
+    assert.deepStrictEqual(buildTpwsArgs(18080, 'tpws'), [
+      '--socks', '--bind-addr=127.0.0.1', '--port=18080', '--split-pos=1',
+    ]);
+    assert.deepStrictEqual(buildTpwsArgs(18081, 'tpws-disorder'), [
+      '--socks', '--bind-addr=127.0.0.1', '--port=18081', '--split-pos=1', '--disorder',
+    ]);
+    assert.throws(() => buildTpwsArgs(18080, 'unknown'), /Неизвестная стратегия tpws/);
   });
 
   await test('Windows zapret winws: packet filters are scoped to selected HTTPS domains', () => {
