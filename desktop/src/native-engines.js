@@ -249,7 +249,7 @@ class WinwsEngineProcess extends EventEmitter {
     fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample)), 'utf8');
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
 
-    const runner = path.join(__dirname, 'winws-runner.ps1');
+    const runner = path.join(this.resourcesDir, 'winws-runner.ps1');
     const command = `
       $ErrorActionPreference = "Stop";
       $runnerArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $env:WT_RUNNER,
