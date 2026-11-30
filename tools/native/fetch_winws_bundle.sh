@@ -11,3 +11,7 @@ for name in winws.exe WinDivert.dll WinDivert64.sys cygwin1.dll; do
   test -s "$OUT/$name"
 done
 printf 'zapret winws bundle commit: %s\n' "$ZAPRET_WIN_BUNDLE_COMMIT" > "$OUT/ZAPRET-WIN-BUNDLE.txt"
+mkdir -p "$ROOT/native-out/licenses"
+curl --fail --location --retry 3 "https://raw.githubusercontent.com/basil00/WinDivert/v2.2.2/LICENSE" -o "$ROOT/native-out/licenses/WinDivert-LICENSE.txt"
+curl --fail --location --retry 3 "https://raw.githubusercontent.com/mirror/newlib-cygwin/master/COPYING.LIB" -o "$ROOT/native-out/licenses/Cygwin-LGPLv3.txt"
+curl --fail --location --retry 3 "https://raw.githubusercontent.com/mirror/newlib-cygwin/master/winsup/CYGWIN_LICENSE" -o "$ROOT/native-out/licenses/Cygwin-NOTICE.txt"
