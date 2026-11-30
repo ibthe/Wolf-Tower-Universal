@@ -586,5 +586,9 @@
   "Используется общий режим выбранного движка": {
     "en": "Using the selected engine's shared mode",
     "ce": "Лелош бу хӀокху движенан юкъара режим"
+  },
+  "zapret winws (WinDivert)": {
+    "en": "zapret winws (WinDivert)",
+    "ce": "zapret winws (WinDivert)"
   }
 }
