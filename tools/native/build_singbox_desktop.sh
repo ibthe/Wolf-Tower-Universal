@@ -19,5 +19,5 @@ go version
 go build -trimpath -buildvcs=false -tags "$SINGBOX_TAGS" \
   -ldflags "-X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION#v} -s -w -buildid=" \
   -o "$OUT/sing-box$EXT" ./cmd/sing-box
-file "$OUT/sing-box$EXT"
+if command -v file >/dev/null 2>&1; then file "$OUT/sing-box$EXT"; fi
 "$OUT/sing-box$EXT" version
