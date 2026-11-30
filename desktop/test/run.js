@@ -15,7 +15,7 @@ const { Store } = require('../src/store');
 const { License } = require('../src/license');
 const { probeHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
-const { Engine, ByeDpi, freePort } = require('../src/engine');
+const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4 } = require('../src/dohsocks');
 
@@ -166,6 +166,26 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(lic.describe({ kind: 'not_activated' }), 'The app is not activated. Enter a license or trial key.');
     i18n.setLang('ru');
     assert.strictEqual(lic.verifyKey('bad').reason, 'Неверный формат ключа');
+  });
+
+  await test('отдельные маршруты: YouTube CDN и WhatsApp Web не смешиваются с чат-трафиком', () => {
+    const [yt, ig, wa] = config.profiles;
+    const routes = buildRouteSpecs([
+      { profile: yt, strategy: 'chain-tlsrec' },
+      { profile: ig, strategy: 'chain-oob' },
+      { profile: wa, strategy: 'disorder0' },
+    ]);
+    assert.deepStrictEqual(routes, [
+      { name: 'YouTube video CDN (chain-oob)', domains: ['googlevideo.com'], strategy: 'chain-oob' },
+      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me', 'static.whatsapp.net'], strategy: 'chain-oob' },
+      { name: 'WhatsApp chat (user strategy)', domains: ['whatsapp.net'], strategy: 'disorder0' },
+    ]);
+    const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-tlsrec' }]);
+    assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com']]);
+    const instagramOnly = buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]);
+    assert.deepStrictEqual(instagramOnly, []);
+    const whatsappOnly = buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]);
+    assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me', 'static.whatsapp.net']]);
   });
 
   await test('группы ByeDPI: hosts на сервис, между группами --auto=none', () => {
