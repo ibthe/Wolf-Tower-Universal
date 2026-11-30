@@ -234,9 +234,9 @@ function render() {
   $('probeReport').hidden = !byeDpiSelected || !S.probe.report;
   $('probeBtn').disabled = S.running || S.probe.running || !chosen.length;
   $('probeProgress').textContent = S.probe.running ? S.probe.progress : '';
-  $('probeCancel').hidden = !S.probe.running;
+  $('probeCancel').hidden = !byeDpiSelected || !S.probe.running;
   $('probeReport').textContent = S.probe.report || '';
-  $('probeReport').hidden = !S.probe.report;
+  $('probeReport').hidden = !byeDpiSelected || !S.probe.report;
 
   // ----- дополнительно
   $('adv').hidden = !advOpen;
