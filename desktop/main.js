@@ -50,7 +50,8 @@ function snapshot() {
     engineMode: store.get('desktopEngine', 'byedpi'),
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
-      ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'tpws.exe' : 'tpws')) ? [{ id: 'tpws', label: tr('zapret tpws') }] : []),
+      ...(process.platform === 'win32' && fs.existsSync(path.join(resourcesDir, 'bin', 'win32', 'winws.exe')) ? [{ id: 'zapret-winws', label: tr('zapret winws (WinDivert)') }] : []),
+      ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [{ id: 'tpws', label: tr('zapret tpws') }] : []),
       ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'sing-box.exe' : 'sing-box')) ? [
         { id: 'singbox-record', label: tr('sing-box: фрагментация TLS-записей') },
         { id: 'singbox-fragment', label: tr('sing-box: фрагментация TLS') },
@@ -285,10 +286,10 @@ ipcMain.handle('profile:enabled', (_e, id, on) => {
   return true;
 });
 ipcMain.handle('engine:set', (_e, mode) => {
-  if (engine.running || !['byedpi', 'tpws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
+  if (engine.running || !['byedpi', 'tpws', 'zapret-winws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
   if (mode !== 'byedpi') {
-    const file = mode === 'tpws' ? 'tpws' : 'sing-box';
-    const bin = path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? file + '.exe' : file);
+    const file = mode === 'tpws' ? 'tpws' : mode === 'zapret-winws' ? 'winws.exe' : (process.platform === 'win32' ? 'sing-box.exe' : 'sing-box');
+    const bin = path.join(resourcesDir, 'bin', process.platform === 'win32' ? 'win32' : 'darwin', file);
     if (!fs.existsSync(bin)) return false;
   }
   store.set('desktopEngine', mode);
