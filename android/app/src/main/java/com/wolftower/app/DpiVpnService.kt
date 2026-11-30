@@ -446,7 +446,7 @@ class DpiVpnService : VpnService() {
         // Только на время этого сеанса: кратковременный сбой сети не должен навсегда испортить настройки
         sessionOverrides[p.id] = top.strategy
         appendLog("${p.name}: временно переключено на ${top.strategy} (${top.ok}/${p.probeHosts.size}, ${top.latencyMs} мс), в настройках без изменений")
-        restartByeDpi()
+        restartByeDpi(p.id)
     }
 
     /** Запускает zapret tpws (SOCKS5 без root) или sing-box на локальном порту. Блокирует поток до открытия порта. */
@@ -478,7 +478,7 @@ class DpiVpnService : VpnService() {
     }
 
     /** Перезапускает только ByeDPI (туннель остаётся), с актуальными стратегиями. */
-    private fun restartByeDpi(changedProfileId: String): Boolean {
+    private fun restartByeDpi(changedProfileId: String? = null): Boolean {
         val args = buildByeArgs() ?: return false
         synchronized(lock) {
             byeDpi?.stop()
@@ -489,7 +489,7 @@ class DpiVpnService : VpnService() {
             }
             byeDpi = proc
             // Отдельные ByeDPI на тех же портах (переходник ходит в них по тем же адресам), с актуальными стратегиями
-            for ((p, st) in dedicatedSelection().filter { it.first.id == changedProfileId }) {
+            for ((p, st) in dedicatedSelection().filter { changedProfileId == null || it.first.id == changedProfileId }) {
                 val port = extraPorts[p.id] ?: continue
                 extraProcs[p.id]?.stop()
                 val ep = ByeDpiProcess(this)
