@@ -1,7 +1,32 @@
 name: Android build
 on:
   push:
+    paths:
+      - "android/**"
+      - "profiles/**"
+      - "tools/native/versions.env"
+      - "tools/native/fetch_sources.sh"
+      - "tools/native/build_tpws.sh"
+      - "tools/native/build_singbox.sh"
+      - "tools/native/build_quicprobe.sh"
+      - "tools/native/collect_licenses.sh"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "profiles/**"
+      - "tools/native/versions.env"
+      - "tools/native/fetch_sources.sh"
+      - "tools/native/build_tpws.sh"
+      - "tools/native/build_singbox.sh"
+      - "tools/native/build_quicprobe.sh"
+      - "tools/native/collect_licenses.sh"
+      - ".github/workflows/android.yml"
   workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Нативные движки (zapret tpws и sing-box) собираются отдельно под каждый ABI и кладутся в jniLibs как
