@@ -200,7 +200,7 @@ class WinwsEngineProcess extends EventEmitter {
   }
 
   readStatus() {
-    try { return fs.readFileSync(this.statusPath, 'utf8').replace(/^\\uFEFF/, '').trim(); } catch (_) { return ''; }
+    try { return fs.readFileSync(this.statusPath, 'utf8').replace(String.fromCharCode(0xFEFF), '').trim(); } catch (_) { return ''; }
   }
 
   tailLog(file, offsetKey) {
@@ -258,7 +258,7 @@ class WinwsEngineProcess extends EventEmitter {
     this.heartbeatPath = path.join(this.tempDir, 'heartbeat');
     this.statusPath = path.join(this.tempDir, 'status.txt');
     this.logPath = path.join(this.tempDir, 'winws.log');
-    fs.writeFileSync(hostlist, domains.join('\\n') + '\\n', 'utf8');
+    fs.writeFileSync(hostlist, domains.join('\n') + '\n', 'utf8');
     const quicSample = path.join(binDir, 'quic_initial_www_google_com.bin');
     fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample, this.mode)), 'utf8');
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
