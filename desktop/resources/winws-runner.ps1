@@ -15,7 +15,7 @@ try {
   $exe = Join-Path $BinDir 'winws.exe'
   if (!(Test-Path -LiteralPath $exe)) { throw "winws.exe not found: $exe" }
   $argLine = ($arguments | ForEach-Object {
-    if ([string]$_ -match '\\s') { '"' + ([string]$_).Replace('"','\\"') + '"' } else { [string]$_ }
+    if (([string]$_).Contains(' ')) { '"' + [string]$_ + '"' } else { [string]$_ }
   }) -join ' '
   $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $BinDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $LogFile -RedirectStandardError ($LogFile + '.err')
   Write-Status ("running:" + $proc.Id)
