@@ -380,8 +380,8 @@ class Engine extends EventEmitter {
     });
     this.running = true;
     this.socksPort = 0;
-    this.log('Защита включена: zapret winws + WinDivert; выбранные домены фильтруются на уровне TCP/443.');
-    this.log('WinDivert требует подтверждения UAC. QUIC/UDP и UDP-звонки этим профилем не обрабатываются.');
+    this.log('Защита включена: zapret winws + WinDivert; выбранные домены фильтруются на уровне TCP/443 и QUIC Initial.');
+    this.log('WinDivert требует подтверждения UAC. Для QUIC используется fake Initial; произвольный UDP и UDP-звонки не обрабатываются.');
     this.emit('changed');
     return true;
   }
