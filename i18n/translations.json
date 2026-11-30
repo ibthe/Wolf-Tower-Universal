@@ -590,5 +590,17 @@
   "zapret winws (WinDivert)": {
     "en": "zapret winws (WinDivert)",
     "ce": "zapret winws (WinDivert)"
+  },
+  "tpws, sing-box и winws работают с TCP. Для UDP, QUIC и звонков нужен отдельный сетевой туннель.": {
+    "en": "tpws, sing-box and winws handle TCP only. UDP, QUIC and calls require a separate network tunnel.",
+    "ce": "tpws, sing-box а, winws а TCP тӀехь къамел до. UDP, QUIC а, телефони а ца дӀахьош бу."
+  },
+  "tpws, sing-box и winws используют собственную общую стратегию для выбранных доменов.": {
+    "en": "tpws, sing-box and winws use their own shared strategy for the selected domains.",
+    "ce": "tpws, sing-box а, winws а таллархойн доменашна юкъара стратеги лелош бу."
+  },
+  "На Windows winws использует драйвер WinDivert и запрашивает права администратора через UAC.": {
+    "en": "On Windows, winws uses the WinDivert driver and requests administrator approval through UAC.",
+    "ce": "Windows тӀехь winws WinDivert драйвер лелош, UAC тӀехь администраторана реза дар деха."
   }
 }
