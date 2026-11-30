@@ -177,15 +177,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     ]);
     assert.deepStrictEqual(routes, [
       { name: 'YouTube video CDN (chain-oob)', domains: ['googlevideo.com'], strategy: 'chain-oob' },
-      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me', 'static.whatsapp.net'], strategy: 'chain-oob' },
-      { name: 'WhatsApp chat (user strategy)', domains: ['whatsapp.net'], strategy: 'disorder0' },
+      { name: 'WhatsApp chat (user strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
+      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' },
+      { name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-tlsrec' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com']]);
     const instagramOnly = buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(instagramOnly, []);
     const whatsappOnly = buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]);
-    assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me', 'static.whatsapp.net']]);
+    assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me'], ['whatsapp.net']]);
   });
 
   await test('группы ByeDPI: hosts на сервис, между группами --auto=none', () => {
