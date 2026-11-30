@@ -197,13 +197,18 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('Windows zapret winws: packet filters are scoped to selected HTTPS domains', () => {
-    const args = buildWinwsArgs('C:\\\\Temp\\\\wolf hosts.txt');
+    const args = buildWinwsArgs('C:\\\\Temp\\\\wolf hosts.txt', 'C:\\\\Temp\\\\quic.bin');
     assert(args.includes('--wf-tcp=443'));
+    assert(args.includes('--wf-udp=443'));
+    assert(args.includes('--filter-l7=quic'));
+    assert(args.includes('--dpi-desync=fake'));
+    assert(args.includes('--dpi-desync-repeats=6'));
+    assert(args.includes('--dpi-desync-fake-quic=C:\\\\Temp\\\\quic.bin'));
     assert(args.includes('--filter-tcp=443'));
     assert(args.includes('--hostlist=C:\\\\Temp\\\\wolf hosts.txt'));
     assert(args.includes('--dpi-desync=split'));
     assert(args.includes('--dpi-desync-split-pos=1'));
-    assert(!args.some((x) => x.includes('--wf-udp')));
+    assert(args.includes('--new'));
   });
 
   await test('desktop native engines: sing-box record/fragment are domain-scoped and tpws is not any-protocol', () => {
