@@ -9,7 +9,7 @@ SRC="$ROOT/.native-src/zapret/tpws"
 [ -d "$SRC" ] || { echo "Missing zapret sources: run tools/native/fetch_sources.sh first" >&2; exit 1; }
 mkdir -p "$OUT"
 cd "$SRC"
-mapfile -t SRCS < <(printf '%s\n' ./*.c)
+SRCS=(./*.c)
 case "$TARGET_OS/$TARGET_ARCH" in
   windows/amd64)
     CC="${CC:-gcc}"
