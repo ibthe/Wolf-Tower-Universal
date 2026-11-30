@@ -325,7 +325,7 @@ class WinwsEngineProcess extends EventEmitter {
         this.cleanup();
         return false;
       }
-      if (this.launcherExited && !status && Date.now() > deadline - 55000) {
+      if (this.launcherExited && !status && Date.now() > deadline - 45000) {
         this.lastError = this.launcherError.trim() || 'запуск повышенного процесса отменён или завершился без статуса';
         this.log('WinDivert: ' + this.lastError);
         this.cleanup();
