@@ -200,6 +200,7 @@ class ByeDpi extends EventEmitter {
 class Engine extends EventEmitter {
   constructor({ resourcesDir, store, config }) {
     super();
+    this.resourcesDir = resourcesDir;
     this.bin = binaryPath(resourcesDir);
     this.store = store;
     this.config = config;
@@ -362,7 +363,7 @@ class Engine extends EventEmitter {
     if (port !== preferred) this.log(`Порт ${preferred} занят, используется ${port}`);
 
     const proc = new NativeEngineProcess({
-      resourcesDir: path.dirname(path.dirname(this.bin)),
+      resourcesDir: this.resourcesDir,
       mode,
       log: (m) => this.log(m),
     });
