@@ -23,7 +23,7 @@ try {
     if (Test-Path -LiteralPath $StopFile) { break }
     if (!(Test-Path -LiteralPath $HeartbeatFile)) { break }
     $age = (Get-Date) - (Get-Item -LiteralPath $HeartbeatFile).LastWriteTime
-    if ($age.TotalSeconds -gt 8) { break }
+    if ($age.TotalSeconds -gt 15) { break }
     Start-Sleep -Milliseconds 250
     $proc.Refresh()
   }
