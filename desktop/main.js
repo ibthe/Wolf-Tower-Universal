@@ -50,7 +50,7 @@ function snapshot() {
     engineMode: store.get('desktopEngine', 'byedpi'),
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
-      ...(process.platform === 'win32' && fs.existsSync(path.join(resourcesDir, 'bin', 'win32', 'winws.exe')) ? [{ id: 'zapret-winws', label: tr('zapret winws (WinDivert)') }] : []),
+      ...(process.platform === 'win32' && ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll'].every((f) => fs.existsSync(path.join(resourcesDir, 'bin', 'win32', f))) ? [{ id: 'zapret-winws', label: tr('zapret winws (WinDivert)') }] : []),
       ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [{ id: 'tpws', label: tr('zapret tpws') }] : []),
       ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'sing-box.exe' : 'sing-box')) ? [
         { id: 'singbox-record', label: tr('sing-box: фрагментация TLS-записей') },
