@@ -374,7 +374,34 @@ class DpiVpnService : VpnService() {
         }
     }
 
-    private fun probeHealthy(p: Profile): Boolean = p.probeHosts.any { Prober.probe(it, socksPort) }
+    /** Probe all profile endpoints with the same thresholds used by AutoProbe; a homepage alone is not health. */
+    private fun probeProfile(p: Profile): List<Pair<String, ProbeResult>> {
+        if (p.probeHosts.isEmpty()) return emptyList()
+        val pool = Executors.newFixedThreadPool(minOf(4, p.probeHosts.size))
+        return try {
+            val jobs = p.probeHosts.map { host ->
+                host to pool.submit<ProbeResult> {
+                    Prober.measure(
+                        host = host,
+                        socksPort = socksPort,
+                        timeoutMs = 6000,
+                        minBytes = p.probeMinBytes,
+                        budgetMs = p.probeBudgetMs,
+                    )
+                }
+            }
+            jobs.map { (host, future) ->
+                host to try { future.get() } catch (e: Exception) {
+                    ProbeResult(false, stage = "PROBE_WORKER", detail = e.javaClass.simpleName)
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun profileHealthy(results: List<Pair<String, ProbeResult>>): Boolean =
+        HealthProbePolicy.isHealthy(results.count { it.second.ok }, results.size)
 
     /**
      * Самопроверка раз в 10 минут: открываются ли тестовые адреса через работающий туннель. Если сервис не
@@ -385,11 +412,18 @@ class DpiVpnService : VpnService() {
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) && it.probeHosts.isNotEmpty() }
         for (p in chosen) {
-            if (probeHealthy(p)) continue
+            val first = probeProfile(p)
+            if (profileHealthy(first)) continue
             Thread.sleep(15_000)
-            if (probeHealthy(p)) continue
+            val second = probeProfile(p)
+            if (profileHealthy(second)) continue
             val last = lastHeal[p.id] ?: 0L
-            if (System.currentTimeMillis() - last < HEAL_COOLDOWN_MS) continue
+            if (System.currentTimeMillis() - last < HEAL_COOLDOWN_MS) {
+                appendLog("${p.name}: частичная доступность ${second.count { it.second.ok }}/${second.size}; автопереключение на паузе (cooldown)")
+                continue
+            }
+            appendLog("${p.name}: деградация HTTPS-путей ${second.count { it.second.ok }}/${second.size}; " +
+                second.filterNot { it.second.ok }.joinToString { (host, result) -> "$host=${result.stage}/${result.detail}" })
             lastHeal[p.id] = System.currentTimeMillis()
             healProfile(config, p)
         }
