@@ -184,9 +184,14 @@ const FAMILIES = [
     // говорит не по HTTPS, ему подходит только свой адрес, поэтому whatsapp.net целиком сюда не входит.
     suffixes: [
       'instagram.com', 'cdninstagram.com', 'instagr.am', 'ig.me', 'facebook.com', 'facebook.net', 'fb.com', 'fbcdn.net', 'fbsbx.com',
-      'whatsapp.com', 'wa.me', 'static.whatsapp.net', 'mmg.whatsapp.net', 'pps.whatsapp.net', 'cdn.whatsapp.net', 'crashlogs.whatsapp.net',
     ],
     siblings: ['i.instagram.com', 'graph.instagram.com', 'graph.facebook.com', 'static.xx.fbcdn.net'],
+  },
+  {
+    key: 'whatsapp-web',
+    // Не смешиваем запомненные рабочие IP Instagram/Facebook с адресами WhatsApp.
+    suffixes: ['whatsapp.com', 'wa.me', 'static.whatsapp.net', 'mmg.whatsapp.net', 'pps.whatsapp.net', 'cdn.whatsapp.net', 'crashlogs.whatsapp.net'],
+    siblings: ['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net'],
   },
 ];
 
