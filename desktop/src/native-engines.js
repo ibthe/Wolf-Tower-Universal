@@ -154,13 +154,15 @@ class NativeEngineProcess extends EventEmitter {
 }
 
 
-function buildWinwsArgs(hostlistPath, quicSamplePath) {
+function buildWinwsArgs(hostlistPath, quicSamplePath, mode = 'zapret-winws') {
+  if (!['zapret-winws', 'zapret-winws-disorder'].includes(mode)) throw new Error('Неизвестная стратегия winws: ' + mode);
+  const tcpDesync = mode === 'zapret-winws-disorder' ? 'disorder' : 'split';
   return [
     '--wf-tcp=443',
     '--wf-udp=443',
     '--filter-tcp=443',
     '--hostlist=' + hostlistPath,
-    '--dpi-desync=split',
+    '--dpi-desync=' + tcpDesync,
     '--dpi-desync-split-pos=1',
     '--new',
     '--filter-l7=quic',
@@ -177,9 +179,10 @@ function buildWinwsArgs(hostlistPath, quicSamplePath) {
  * so winws is stopped even if Wolf Tower crashes.
  */
 class WinwsEngineProcess extends EventEmitter {
-  constructor({ resourcesDir, log = () => {} }) {
+  constructor({ resourcesDir, mode = 'zapret-winws', log = () => {} }) {
     super();
     this.resourcesDir = resourcesDir;
+    this.mode = mode;
     this.log = log;
     this.tempDir = '';
     this.statusPath = '';
@@ -257,7 +260,7 @@ class WinwsEngineProcess extends EventEmitter {
     this.logPath = path.join(this.tempDir, 'winws.log');
     fs.writeFileSync(hostlist, domains.join('\\n') + '\\n', 'utf8');
     const quicSample = path.join(binDir, 'quic_initial_www_google_com.bin');
-    fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample)), 'utf8');
+    fs.writeFileSync(argsPath, JSON.stringify(buildWinwsArgs(hostlist, quicSample, this.mode)), 'utf8');
     fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8');
 
     this.log('Запрашиваю UAC для WinDivert. Разрешите запуск драйвера, чтобы включить zapret winws.');
