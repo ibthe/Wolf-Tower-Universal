@@ -105,12 +105,28 @@ hev_socks5_addr_from_lwip (HevSocks5Addr *addr, const ip_addr_t *ip, u16_t port)
     case IPADDR_TYPE_V4: {
         HevMappedDNS *dns = hev_mapped_dns_get ();
         const char *name = NULL;
+        unsigned int mapped = ntohl (ip_2_ip4 (ip)->addr);
         if (dns)
-            name = hev_mapped_dns_lookup (dns, ntohl (ip_2_ip4 (ip)->addr));
-        if (name)
+            name = hev_mapped_dns_lookup (dns, mapped);
+        if (name) {
             hev_socks5_addr_from_name (addr, name, htons (port));
-        else
+        } else {
+            /* 100.64.0.0/10 is reserved by this app for synthetic mapdns addresses. */
+            if (dns && (mapped & 0xffc00000U) == 0x64400000U) {
+                const char *reason;
+                unsigned int slot = mapped & ~(unsigned int)dns->mask;
+                if ((mapped & (unsigned int)dns->mask) != (unsigned int)dns->net)
+                    reason = "outside current mapdns pool (likely previous VPN session)";
+                else if (slot >= (unsigned int)dns->max)
+                    reason = "outside configured mapdns cache range";
+                else
+                    reason = "no active hostname in mapdns slot (possibly evicted)";
+                LOG_W ("mapdns lookup miss for %u.%u.%u.%u: %s",
+                       (mapped >> 24) & 0xff, (mapped >> 16) & 0xff,
+                       (mapped >> 8) & 0xff, mapped & 0xff, reason);
+            }
             hev_socks5_addr_from_ipv4 (addr, ip, htons (port));
+        }
         return 0;
     }
     case IPADDR_TYPE_V6:
