@@ -171,12 +171,27 @@ function renderLog() {
   }
 }
 
+function renderEngineModes() {
+  const select = $('engineSelect');
+  const modes = S.engineModes || [{ id: 'byedpi', label: 'ByeDPI' }];
+  select.textContent = '';
+  for (const mode of modes) {
+    const option = document.createElement('option');
+    option.value = mode.id;
+    option.textContent = mode.label;
+    select.append(option);
+  }
+  select.value = modes.some((x) => x.id === S.engineMode) ? S.engineMode : 'byedpi';
+  select.disabled = S.running || S.busy || S.probe.running;
+}
+
 function render() {
   if (!S) return;
   LANG = S.lang || 'ru';
   DICT = S.dict || {};
   applyI18n();
   renderLang();
+  renderEngineModes();
   if (!advId || !S.profiles.some((p) => p.id === advId)) advId = S.profiles[0].id;
   const profile = S.profiles.find((p) => p.id === advId);
   const chosen = S.profiles.filter((p) => S.enabled.includes(p.id));
@@ -236,6 +251,10 @@ function render() {
 }
 
 $('toggle').addEventListener('click', () => window.wt.toggleProtection());
+$('engineSelect').addEventListener('change', async () => {
+  const ok = await window.wt.setEngine($('engineSelect').value);
+  if (!ok) { $('engineSelect').value = S.engineMode || 'byedpi'; }
+});
 $('probeBtn').addEventListener('click', () => window.wt.startProbe());
 $('probeCancel').addEventListener('click', () => window.wt.cancelProbe());
 $('advToggle').addEventListener('click', () => {
