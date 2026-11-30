@@ -18,6 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4 } = require('../src/dohsocks');
+const { buildSingBoxConfig, uniqueDomains } = require('../src/native-engines');
 
 let passed = 0;
 const results = [];
@@ -193,6 +194,28 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (user strategy)');
     assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null, 'маршрут Instagram не меняется');
+  });
+
+  await test('desktop native engines: sing-box record/fragment are domain-scoped and tpws is not any-protocol', () => {
+    const selection = [
+      { profile: config.profiles[0], strategy: 'chain-tlsrec' },
+      { profile: config.profiles[1], strategy: 'chain-oob' },
+      { profile: config.profiles[2], strategy: 'disorder0' },
+    ];
+    const domains = uniqueDomains(selection);
+    assert(domains.includes('youtube.com') && domains.includes('instagram.com') && domains.includes('whatsapp.com'));
+    const record = buildSingBoxConfig(18081, domains, 'record-fragment');
+    assert.strictEqual(record.inbounds[0].type, 'mixed');
+    assert.strictEqual(record.inbounds[0].listen, '127.0.0.1');
+    assert.deepStrictEqual(record.route.rules[0], { action: 'sniff' });
+    assert.strictEqual(record.route.rules[1].action, 'route-options');
+    assert.strictEqual(record.route.rules[1].tls_record_fragment, true);
+    assert.strictEqual(record.route.rules[1].tls_fragment, undefined);
+    const fragment = buildSingBoxConfig(18082, domains, 'tls-fragment');
+    assert.strictEqual(fragment.route.rules[1].tls_fragment, true);
+    assert.strictEqual(fragment.route.rules[1].tls_fragment_fallback_delay, '500ms');
+    assert.strictEqual(fragment.route.rules[1].tls_record_fragment, undefined);
+    assert.throws(() => buildSingBoxConfig(1, domains, 'bogus'), /Неизвестный режим/);
   });
 
   await test('группы ByeDPI: hosts на сервис, между группами --auto=none', () => {
