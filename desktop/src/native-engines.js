@@ -173,6 +173,9 @@ class WinwsEngineProcess extends EventEmitter {
     this.heartbeatPath = '';
     this.logPath = '';
     this.pollTimer = null;
+    this.launcher = null;
+    this.launcherExited = false;
+    this.launcherError = '';
     this.stopping = false;
     this.logOffset = 0;
     this.logErrOffset = 0;
@@ -195,6 +198,7 @@ class WinwsEngineProcess extends EventEmitter {
 
   startPolling() {
     this.pollTimer = setInterval(() => {
+      try { fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8'); } catch (_) {}
       this.tailLog(this.logPath, 'out');
       this.tailLog(this.logPath + '.err', 'err');
       const status = this.readStatus();
@@ -248,9 +252,8 @@ class WinwsEngineProcess extends EventEmitter {
       Start-Process -FilePath "powershell.exe" -Verb RunAs -WindowStyle Hidden -ArgumentList $argLine
     `;
     try {
-      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+      this.launcher = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
         windowsHide: true,
-        timeout: 30000,
         env: {
           ...process.env,
           WT_RUNNER: runner,
@@ -261,10 +264,13 @@ class WinwsEngineProcess extends EventEmitter {
           WT_STATUS_FILE: this.statusPath,
           WT_LOG_FILE: this.logPath,
         },
-        stdio: 'pipe',
+        stdio: ['ignore', 'ignore', 'pipe'],
       });
+      this.launcher.stderr.on('data', (d) => { this.launcherError += String(d); });
+      this.launcher.once('error', (e) => { this.launcherError += e.message; this.launcherExited = true; });
+      this.launcher.once('exit', () => { this.launcherExited = true; });
     } catch (e) {
-      this.lastError = String(e.stderr || e.message).trim();
+      this.lastError = e.message;
       this.log('Не удалось запросить права администратора для WinDivert: ' + this.lastError);
       this.cleanup();
       return false;
@@ -272,6 +278,7 @@ class WinwsEngineProcess extends EventEmitter {
 
     const deadline = Date.now() + 60000;
     while (Date.now() < deadline) {
+      try { fs.writeFileSync(this.heartbeatPath, String(Date.now()), 'utf8'); } catch (_) {}
       const status = this.readStatus();
       if (status.startsWith('running:')) {
         this.log('winws запущен с правами администратора, PID ' + status.slice(8));
@@ -281,6 +288,12 @@ class WinwsEngineProcess extends EventEmitter {
       if (status.startsWith('error:')) {
         this.lastError = status.slice(6);
         this.log('winws: ' + this.lastError);
+        this.cleanup();
+        return false;
+      }
+      if (this.launcherExited && !status && Date.now() > deadline - 55000) {
+        this.lastError = this.launcherError.trim() || 'запуск повышенного процесса отменён или завершился без статуса';
+        this.log('WinDivert: ' + this.lastError);
         this.cleanup();
         return false;
       }
@@ -296,6 +309,8 @@ class WinwsEngineProcess extends EventEmitter {
     this.stopping = true;
     if (this.pollTimer) clearInterval(this.pollTimer);
     this.pollTimer = null;
+    if (this.launcher && !this.launcherExited) { try { this.launcher.kill(); } catch (_) {} }
+    this.launcher = null;
     try { fs.writeFileSync(this.stopPath, 'stop'); } catch (_) {}
     const deadline = Date.now() + 7000;
     while (Date.now() < deadline) {
