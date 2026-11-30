@@ -288,9 +288,13 @@ ipcMain.handle('profile:enabled', (_e, id, on) => {
 ipcMain.handle('engine:set', (_e, mode) => {
   if (engine.running || !['byedpi', 'tpws', 'zapret-winws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
   if (mode !== 'byedpi') {
-    const file = mode === 'tpws' ? 'tpws' : mode === 'zapret-winws' ? 'winws.exe' : (process.platform === 'win32' ? 'sing-box.exe' : 'sing-box');
-    const bin = path.join(resourcesDir, 'bin', process.platform === 'win32' ? 'win32' : 'darwin', file);
-    if (!fs.existsSync(bin)) return false;
+    const platformDir = path.join(resourcesDir, 'bin', process.platform === 'win32' ? 'win32' : 'darwin');
+    if (mode === 'zapret-winws') {
+      if (!['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll'].every((f) => fs.existsSync(path.join(platformDir, f)))) return false;
+    } else {
+      const file = mode === 'tpws' ? 'tpws' : (process.platform === 'win32' ? 'sing-box.exe' : 'sing-box');
+      if (!fs.existsSync(path.join(platformDir, file))) return false;
+    }
   }
   store.set('desktopEngine', mode);
   pushState();
