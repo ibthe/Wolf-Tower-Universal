@@ -330,6 +330,7 @@ ipcMain.handle('diag:copy', () => {
     probeReport: probe.report,
     port: engine.socksPort,
     running: engine.running,
+    engineMode: store.get('desktopEngine', 'byedpi'),
     logs,
   });
   clipboard.writeText(text);
