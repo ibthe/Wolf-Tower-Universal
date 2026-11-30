@@ -252,7 +252,7 @@ class Engine extends EventEmitter {
     if (engineMode !== 'byedpi') {
       const activeSelection = sel.map((s) => ({ ...s, strategy: 'active' }));
       this.log('Движок: ' + engineMode + '; сервисы: ' + activeSelection.map((s) => s.profile.name).join(', '));
-      if (engineMode === 'zapret-winws') return this.startWinws(activeSelection);
+      if (engineMode.startsWith('zapret-winws')) return this.startWinws(activeSelection, engineMode);
       return this.startNative(activeSelection, engineMode);
     }
     this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
@@ -359,13 +359,13 @@ class Engine extends EventEmitter {
   }
 
   /** Windows winws работает на уровне пакетов через WinDivert, без локального SOCKS/PAC. */
-  async startWinws(selection) {
+  async startWinws(selection, mode = 'zapret-winws') {
     const activeSelection = selection.filter((s) => s.strategy !== 'none');
     if (!activeSelection.length) {
       this.log('Для winws включите хотя бы один сервис.');
       return false;
     }
-    const proc = new WinwsEngineProcess({ resourcesDir: this.resourcesDir, log: (m) => this.log(m) });
+    const proc = new WinwsEngineProcess({ resourcesDir: this.resourcesDir, mode, log: (m) => this.log(m) });
     if (!(await proc.start(activeSelection))) return false;
     this.winwsProc = proc;
     // Если PAC уже был включён предыдущим движком, оставляем его в режиме DIRECT.
