@@ -143,7 +143,7 @@ static int resolve(const char *chost, int len,
     
     int gai = getaddrinfo(host, 0, &hints, &res);
     if (gai || !res) {
-        fprintf(stderr, "[byedpi] DNS resolve failed: host=%s gai=%d (%s)\\n",
+        fprintf(stderr, "[byedpi] DNS resolve failed: host=%s gai=%d (%s)\n",
             host, gai, gai ? gai_strerror(gai) : "empty result");
         return -1;
     }
@@ -469,7 +469,7 @@ int create_conn(struct poolhd *pool,
     if (status < 0 &&
             get_e() != EINPROGRESS && get_e() != EAGAIN) {
         int err = get_e();
-        fprintf(stderr, "[byedpi] TCP connect failed: addr=%s errno=%d (%s)\\n",
+        fprintf(stderr, "[byedpi] TCP connect failed: addr=%s errno=%d (%s)\n",
             straddr(addr).s, err, strerror(err));
         uniperror("connect");
         close(sfd);
@@ -894,7 +894,7 @@ static int handle_s5(struct poolhd *pool, struct eval *val,
             LOG(LOG_E, "ss: unsupported cmd: 0x%x\n", r->cmd);
             s5e = -S_ER_CMD;
     }
-    fprintf(stderr, "[byedpi] SOCKS5 request rejected: code=%d\\n", -s5e);
+    fprintf(stderr, "[byedpi] SOCKS5 request rejected: code=%d\n", -s5e);
     if (resp_s5_error(val->fd, -s5e) < 0)
         uniperror("send");
     return 1;
@@ -1005,7 +1005,7 @@ int on_connect(struct poolhd *pool, struct eval *val, int et)
         return on_tunnel(pool, val, et);
     }
     if (error) {
-        fprintf(stderr, "[byedpi] TCP connect completion failed: errno=%d (%s)\\n",
+        fprintf(stderr, "[byedpi] TCP connect completion failed: errno=%d (%s)\n",
             error, strerror(error));
     }
     if (resp_error(val->pair->fd,
