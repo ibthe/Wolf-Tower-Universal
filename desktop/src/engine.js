@@ -25,10 +25,12 @@ function buildRouteSpecs(selection) {
   }
   const whatsapp = active.find((s) => s.profile.id === 'whatsapp');
   if (whatsapp) {
-    routes.push({ name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me', 'static.whatsapp.net'], strategy: 'chain-oob' });
+    // Сначала более узкое правило чата: routeFor использует первое совпадение.
     if (active.length > 1) {
-      routes.push({ name: 'WhatsApp chat (user strategy)', domains: ['whatsapp.net'], strategy: whatsapp.strategy });
+      routes.push({ name: 'WhatsApp chat (user strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: whatsapp.strategy });
     }
+    routes.push({ name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' });
+    routes.push({ name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' });
   }
   return routes;
 }
