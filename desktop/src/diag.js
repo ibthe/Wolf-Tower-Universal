@@ -7,9 +7,9 @@ function buildReport({ version, config, enabled, strategyFor, probeReport, port,
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
   lines.push(`Защита запущена: ${running}, движок: ${engineMode}, порт SOCKS: ${port || '-'}`);
   if (engineMode === 'zapret-winws') {
-    lines.push('Маршрутизация: WinDivert packet filter; только выбранные домены из hostlist, TCP/443.');
+    lines.push('Маршрутизация: WinDivert packet filter; выбранные домены из hostlist, TCP/443 и QUIC Initial.');
     lines.push('Транспорт: zapret winws перехватывает и изменяет TCP-пакеты на уровне Windows; для запуска требуется UAC/администратор.');
-    lines.push('UDP/QUIC: не обрабатываются текущим профилем winws; UDP-звонки не маршрутизируются через Wolf Tower.');
+    lines.push('QUIC: обрабатывается только Initial через fake; произвольный UDP/STUN и UDP-звонки не обрабатываются.');
   } else {
     lines.push('Маршрутизация: системный PAC-прокси; охват зависит от поддержки системного прокси приложением');
     lines.push('Транспорт: Desktop использует системный PAC + SOCKS5 + DoH-переходник; это не IP-туннель и не перехватывает произвольные UDP-пакеты.');
