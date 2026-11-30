@@ -388,7 +388,7 @@ class Engine extends EventEmitter {
 
   /** Запуск нативного TCP-движка через общий DoH SOCKS + PAC слой. */
   async startNative(selection, mode) {
-    if (!['tpws', 'singbox-record', 'singbox-fragment'].includes(mode)) {
+    if (!['tpws', 'tpws-disorder', 'singbox-record', 'singbox-fragment'].includes(mode)) {
       this.log('Неизвестный движок: ' + mode);
       return false;
     }
