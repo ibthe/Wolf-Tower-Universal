@@ -133,3 +133,9 @@ input[type=text]:focus { border-color: var(--green); }
 .switch.whatsapp:checked { background: #25d366; }
 .switch:checked::after { transform: translateX(18px); background: #fff; }
 .switch:disabled { opacity: .5; cursor: default; }
+
+select.full {
+  width: 100%; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--outline);
+  background: var(--bg); color: var(--text); font: inherit; outline: none;
+}
+select.full:focus { border-color: var(--green); }
