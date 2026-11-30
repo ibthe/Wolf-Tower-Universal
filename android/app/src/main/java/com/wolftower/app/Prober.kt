@@ -57,8 +57,11 @@ object Prober {
         return try {
             raw = Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
             val connectStarted = System.nanoTime()
-            raw.connect(InetSocketAddress.createUnresolved(host, 443), timeoutMs)
-            socksConnectMs = ((System.nanoTime() - connectStarted) / 1_000_000).toInt()
+            try {
+                raw.connect(InetSocketAddress.createUnresolved(host, 443), timeoutMs)
+            } finally {
+                socksConnectMs = ((System.nanoTime() - connectStarted) / 1_000_000).toInt()
+            }
             raw.soTimeout = timeoutMs
             stage = "TLS_HANDSHAKE"
             val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
@@ -68,8 +71,11 @@ object Prober {
             ssl.sslParameters = params
             ssl.soTimeout = timeoutMs
             val tlsStarted = System.nanoTime()
-            ssl.startHandshake()
-            tlsHandshakeMs = ((System.nanoTime() - tlsStarted) / 1_000_000).toInt()
+            try {
+                ssl.startHandshake()
+            } finally {
+                tlsHandshakeMs = ((System.nanoTime() - tlsStarted) / 1_000_000).toInt()
+            }
             val latencyMs = ((System.nanoTime() - t0) / 1_000_000).toInt()
 
             stage = "HTTP_REQUEST"
