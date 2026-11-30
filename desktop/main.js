@@ -50,10 +50,10 @@ function snapshot() {
     engineMode: store.get('desktopEngine', 'byedpi'),
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
-      ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'tpws.exe' : 'tpws')) ? [{ id: 'tpws', label: 'zapret tpws' }] : []),
+      ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'tpws.exe' : 'tpws')) ? [{ id: 'tpws', label: tr('zapret tpws') }] : []),
       ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'sing-box.exe' : 'sing-box')) ? [
-        { id: 'singbox-record', label: 'sing-box: TLS record fragments' },
-        { id: 'singbox-fragment', label: 'sing-box: TLS fragments' },
+        { id: 'singbox-record', label: tr('sing-box: фрагментация TLS-записей') },
+        { id: 'singbox-fragment', label: tr('sing-box: фрагментация TLS') },
       ] : []),
     ],
     running: engine.running,
