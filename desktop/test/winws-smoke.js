@@ -5,12 +5,12 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const binDir = path.join(__dirname, '..', 'resources', 'bin', 'win32');
-for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll']) {
+for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
   assert(fs.existsSync(path.join(binDir, name)), 'missing bundled WinDivert file: ' + name);
 }
 const filterPath = path.join(os.tmpdir(), 'wolf-tower-winws-filter-' + process.pid + '.txt');
 try {
-  const result = spawnSync(path.join(binDir, 'winws.exe'), ['--wf-save=' + filterPath, '--wf-tcp=443'], {
+  const result = spawnSync(path.join(binDir, 'winws.exe'), ['--wf-save=' + filterPath, '--wf-tcp=443', '--wf-udp=443'], {
     cwd: binDir,
     encoding: 'utf8',
     windowsHide: true,
