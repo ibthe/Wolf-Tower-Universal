@@ -44,6 +44,39 @@
 
 int server_fd;
 
+/* Portable address formatting for diagnostics (Windows, macOS and Linux). */
+static const char *format_sockaddr(const union sockaddr_u *addr,
+        char *buffer, size_t buffer_size)
+{
+    char ip[INET6_ADDRSTRLEN] = { 0 };
+    const void *source = 0;
+
+    if (addr->sa.sa_family == AF_INET) {
+        source = &addr->in.sin_addr;
+    } else if (addr->sa.sa_family == AF_INET6) {
+        source = &addr->in6.sin6_addr;
+    } else {
+        snprintf(buffer, buffer_size, "<unknown-family:%d>",
+            addr->sa.sa_family);
+        return buffer;
+    }
+
+    if (!inet_ntop(addr->sa.sa_family, source, ip, sizeof(ip))) {
+        snprintf(buffer, buffer_size, "<address-format-error>");
+        return buffer;
+    }
+
+    if (addr->sa.sa_family == AF_INET6) {
+        snprintf(buffer, buffer_size, "[%s]:%u", ip,
+            (unsigned int)ntohs(addr->in6.sin6_port));
+    } else {
+        snprintf(buffer, buffer_size, "%s:%u", ip,
+            (unsigned int)ntohs(addr->in.sin_port));
+    }
+    return buffer;
+}
+
+
 static void on_cancel(int sig) {
     shutdown(server_fd, SHUT_RDWR);
 }
@@ -469,8 +502,10 @@ int create_conn(struct poolhd *pool,
     if (status < 0 &&
             get_e() != EINPROGRESS && get_e() != EAGAIN) {
         int err = get_e();
+        char addr_text[INET6_ADDRSTRLEN + 16];
         fprintf(stderr, "[byedpi] TCP connect failed: addr=%s errno=%d (%s)\n",
-            straddr(addr).s, err, strerror(err));
+            format_sockaddr(&addr, addr_text, sizeof(addr_text)),
+            err, strerror(err));
         uniperror("connect");
         close(sfd);
         return -1;
