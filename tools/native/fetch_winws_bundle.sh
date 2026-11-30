@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+OUT="${1:?output directory}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$ROOT/tools/native/versions.env"
+BASE="https://raw.githubusercontent.com/bol-van/zapret-win-bundle/$ZAPRET_WIN_BUNDLE_COMMIT/zapret-winws"
+mkdir -p "$OUT"
+for name in winws.exe WinDivert.dll WinDivert64.sys cygwin1.dll; do
+  echo "Downloading pinned zapret Windows runtime: $name"
+  curl --fail --location --retry 3 "$BASE/$name" -o "$OUT/$name"
+  test -s "$OUT/$name"
+done
+printf 'zapret winws bundle commit: %s\n' "$ZAPRET_WIN_BUNDLE_COMMIT" > "$OUT/ZAPRET-WIN-BUNDLE.txt"
