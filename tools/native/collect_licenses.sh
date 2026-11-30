@@ -15,9 +15,9 @@ pick() { # каталог-исходников файл-назначения
 }
 pick "$NATIVE_SRC/zapret"   zapret-LICENSE.txt
 pick "$NATIVE_SRC/sing-box" sing-box-LICENSE.txt
-(cd "$NATIVE_SRC/sing-box" && go mod download github.com/quic-go/quic-go)
-QUIC_MOD="$(cd "$NATIVE_SRC/sing-box" && go list -m -f '{{.Dir}}' github.com/quic-go/quic-go)"
-[ -f "$QUIC_MOD/LICENSE" ] || { echo "::error::quic-go MIT license not found at $QUIC_MOD" >&2; exit 1; }
-cp "$QUIC_MOD/LICENSE" "$OUT/quic-go-LICENSE.txt"
+(cd "$NATIVE_SRC/sing-box" && go mod download github.com/sagernet/quic-go)
+QUIC_MOD="$(cd "$NATIVE_SRC/sing-box" && go list -m -f '{{.Dir}}' github.com/sagernet/quic-go)"
+[ -f "$QUIC_MOD/LICENSE" ] || { echo "::error::sagernet/quic-go license not found at $QUIC_MOD" >&2; exit 1; }
+cp "$QUIC_MOD/LICENSE" "$OUT/sagernet-quic-go-LICENSE.txt"
 cp "$NATIVE_SRC/NATIVE_VERSIONS.txt" "$OUT/NATIVE_VERSIONS.txt"
 ls -l "$OUT"
