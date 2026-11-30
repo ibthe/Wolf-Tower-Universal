@@ -7,7 +7,7 @@ const { buildGroups, enabledIds, supported, BASE, forName } = require('./profile
 const { PacServer } = require('./pac');
 const { DohSocks } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
-const { NativeEngineProcess } = require('./native-engines');
+const { NativeEngineProcess, WinwsEngineProcess } = require('./native-engines');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -211,6 +211,7 @@ class Engine extends EventEmitter {
     this.running = false;
     this.socksPort = 0;
     this.nativeProc = null;
+    this.winwsProc = null;
   }
 
   log(msg) {
@@ -249,6 +250,7 @@ class Engine extends EventEmitter {
     }
     this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
     const engineMode = this.store.get('desktopEngine', 'byedpi');
+    if (engineMode === 'zapret-winws') return this.startWinws(sel);
     if (engineMode !== 'byedpi') return this.startNative(sel, engineMode);
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
@@ -352,6 +354,34 @@ class Engine extends EventEmitter {
     return true;
   }
 
+  /** Windows winws работает на уровне пакетов через WinDivert, без локального SOCKS/PAC. */
+  async startWinws(selection) {
+    const activeSelection = selection.filter((s) => s.strategy !== 'none');
+    if (!activeSelection.length) {
+      this.log('Для winws включите хотя бы один сервис.');
+      return false;
+    }
+    const proc = new WinwsEngineProcess({ resourcesDir: this.resourcesDir, log: (m) => this.log(m) });
+    if (!(await proc.start(activeSelection))) return false;
+    this.winwsProc = proc;
+    // Если PAC уже был включён предыдущим движком, оставляем его в режиме DIRECT.
+    this.pac.update([], 0);
+    proc.once('exit', () => {
+      if (this.winwsProc !== proc || !this.running) return;
+      this.log('zapret winws завершился; защита выключена');
+      this.running = false;
+      this.winwsProc = null;
+      proc.stop();
+      this.emit('changed');
+    });
+    this.running = true;
+    this.socksPort = 0;
+    this.log('Защита включена: zapret winws + WinDivert; выбранные домены фильтруются на уровне TCP/443.');
+    this.log('WinDivert требует подтверждения UAC. QUIC/UDP и UDP-звонки этим профилем не обрабатываются.');
+    this.emit('changed');
+    return true;
+  }
+
   /** Запуск нативного TCP-движка через общий DoH SOCKS + PAC слой. */
   async startNative(selection, mode) {
     if (!['tpws', 'singbox-record', 'singbox-fragment'].includes(mode)) {
@@ -429,7 +459,7 @@ class Engine extends EventEmitter {
 
   /** Выключает защиту. Системная настройка PAC остаётся, но отдаёт "напрямую" для всех адресов. */
   async stop() {
-    const wasRunning = this.running || this.bye || this.nativeProc;
+    const wasRunning = this.running || this.bye || this.nativeProc || this.winwsProc;
     this.running = false;
     this.pac.update([], 0);
     await this.stopFront();
@@ -437,6 +467,11 @@ class Engine extends EventEmitter {
     if (this.nativeProc) {
       const p = this.nativeProc;
       this.nativeProc = null;
+      await p.stop();
+    }
+    if (this.winwsProc) {
+      const p = this.winwsProc;
+      this.winwsProc = null;
       await p.stop();
     }
     if (this.bye) {
