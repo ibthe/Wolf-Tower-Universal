@@ -18,6 +18,11 @@ class HevTun2Socks(private val ctx: Context) : Tun2Socks {
         const val MAPDNS_ADDRESS = "198.18.0.2"
         const val TUN_ADDRESS = "10.10.10.10"
         const val MTU = 1500
+
+        /** Current random /16 used by Hev mapdns; null when the tunnel is stopped. */
+        @Volatile
+        var activeMapDnsSecondOctet: Int? = null
+            private set
     }
 
     override fun start(
@@ -27,6 +32,7 @@ class HevTun2Socks(private val ctx: Context) : Tun2Socks {
         onLog: (String) -> Unit,
     ): Boolean {
         val second = 64 + Random.nextInt(64) // 100.64.x.x .. 100.127.x.x
+        activeMapDnsSecondOctet = second
         val cfg = File(ctx.filesDir, "hev.yml")
         cfg.writeText(
             """
@@ -68,6 +74,8 @@ class HevTun2Socks(private val ctx: Context) : Tun2Socks {
         try {
             TProxyService.TProxyStopService()
         } catch (_: Throwable) {
+        } finally {
+            activeMapDnsSecondOctet = null
         }
     }
 }
