@@ -51,7 +51,10 @@ function snapshot() {
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
       ...(process.platform === 'win32' && fs.existsSync(path.join(resourcesDir, 'winws-runner.ps1')) && ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin'].every((f) => fs.existsSync(path.join(resourcesDir, 'bin', 'win32', f))) ? [{ id: 'zapret-winws', label: tr('zapret winws (WinDivert)') }] : []),
-      ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [{ id: 'tpws', label: tr('zapret tpws') }] : []),
+      ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [
+        { id: 'tpws', label: tr('zapret tpws: split') },
+        { id: 'tpws-disorder', label: tr('zapret tpws: split + disorder') },
+      ] : []),
       ...(fs.existsSync(path.join(resourcesDir, 'bin', process.platform, process.platform === 'win32' ? 'sing-box.exe' : 'sing-box')) ? [
         { id: 'singbox-record', label: tr('sing-box: фрагментация TLS-записей') },
         { id: 'singbox-fragment', label: tr('sing-box: фрагментация TLS') },
@@ -286,13 +289,13 @@ ipcMain.handle('profile:enabled', (_e, id, on) => {
   return true;
 });
 ipcMain.handle('engine:set', (_e, mode) => {
-  if (engine.running || !['byedpi', 'tpws', 'zapret-winws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
+  if (engine.running || !['byedpi', 'tpws', 'tpws-disorder', 'zapret-winws', 'singbox-record', 'singbox-fragment'].includes(mode)) return false;
   if (mode !== 'byedpi') {
     const platformDir = path.join(resourcesDir, 'bin', process.platform === 'win32' ? 'win32' : 'darwin');
     if (mode === 'zapret-winws') {
       if (!['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll'].every((f) => fs.existsSync(path.join(platformDir, f)))) return false;
     } else {
-      const file = mode === 'tpws' ? 'tpws' : (process.platform === 'win32' ? 'sing-box.exe' : 'sing-box');
+      const file = mode.startsWith('tpws') ? 'tpws' : (process.platform === 'win32' ? 'sing-box.exe' : 'sing-box');
       if (!fs.existsSync(path.join(platformDir, file))) return false;
     }
   }
