@@ -400,8 +400,11 @@ class DpiVpnService : VpnService() {
         }
     }
 
-    private fun profileHealthy(results: List<Pair<String, ProbeResult>>): Boolean =
-        HealthProbePolicy.isHealthy(results.count { it.second.ok }, results.size)
+    private fun profileHealthy(p: Profile, results: List<Pair<String, ProbeResult>>): Boolean {
+        // Keep WhatsApp's existing availability rule unchanged; its Noise/UDP behavior is outside HTTPS probes.
+        if (p.id == "whatsapp") return results.any { it.second.ok }
+        return HealthProbePolicy.isHealthy(results.count { it.second.ok }, results.size)
+    }
 
     /**
      * Самопроверка раз в 10 минут: открываются ли тестовые адреса через работающий туннель. Если сервис не
@@ -413,10 +416,10 @@ class DpiVpnService : VpnService() {
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) && it.probeHosts.isNotEmpty() }
         for (p in chosen) {
             val first = probeProfile(p)
-            if (profileHealthy(first)) continue
+            if (profileHealthy(p, first)) continue
             Thread.sleep(15_000)
             val second = probeProfile(p)
-            if (profileHealthy(second)) continue
+            if (profileHealthy(p, second)) continue
             val last = lastHeal[p.id] ?: 0L
             if (System.currentTimeMillis() - last < HEAL_COOLDOWN_MS) {
                 appendLog("${p.name}: частичная доступность ${second.count { it.second.ok }}/${second.size}; автопереключение на паузе (cooldown)")
