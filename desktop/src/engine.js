@@ -248,10 +248,14 @@ class Engine extends EventEmitter {
       this.log('Не выбран ни один сервис');
       return false;
     }
-    this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
     const engineMode = this.store.get('desktopEngine', 'byedpi');
-    if (engineMode === 'zapret-winws') return this.startWinws(sel);
-    if (engineMode !== 'byedpi') return this.startNative(sel, engineMode);
+    if (engineMode !== 'byedpi') {
+      const activeSelection = sel.map((s) => ({ ...s, strategy: 'active' }));
+      this.log('Движок: ' + engineMode + '; сервисы: ' + activeSelection.map((s) => s.profile.name).join(', '));
+      if (engineMode === 'zapret-winws') return this.startWinws(activeSelection);
+      return this.startNative(activeSelection, engineMode);
+    }
+    this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
     // домены сервиса по имени (имя известно до подключения, в отличие от трафика без SNI).
