@@ -4,7 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const binDir = path.join(__dirname, '..', 'resources', 'bin', 'win32');
+const resourcesDir = path.join(__dirname, '..', 'resources');
+const binDir = path.join(resourcesDir, 'bin', 'win32');
+assert(fs.existsSync(path.join(resourcesDir, 'winws-runner.ps1')), 'missing external WinDivert PowerShell runner');
 for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
   assert(fs.existsSync(path.join(binDir, name)), 'missing bundled WinDivert file: ' + name);
 }
