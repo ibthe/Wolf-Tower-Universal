@@ -230,6 +230,7 @@ function render() {
   const cur = S.chosen[profile.id];
   const byeDpiSelected = (S.engineMode || 'byedpi') === 'byedpi';
   $('engineStrategyNote').hidden = byeDpiSelected;
+  $('winwsNote').hidden = (S.engineMode || 'byedpi') !== 'zapret-winws';
   $('strategyHelp').hidden = !byeDpiSelected;
   $('byedpiManualCard').hidden = !byeDpiSelected;
   $('probeBtn').hidden = !byeDpiSelected;
