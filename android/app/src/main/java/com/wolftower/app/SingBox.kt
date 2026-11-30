@@ -156,7 +156,7 @@ object SingBoxConfig {
         rules.put(obj("network" to "udp", "action" to "route", "outbound" to udpTag))
         return obj(
             "log" to log(),
-            "dns" to dns(dnsChoice, if (udpViaWarp) "udp-warp" else "udp-direct"),
+            "dns" to dns(dnsChoice, if (udpViaWarp) "udp-warp" else null),
             "inbounds" to arr(inbound(inboundPort)),
             "outbounds" to outbounds,
             "endpoints" to endpoints,
