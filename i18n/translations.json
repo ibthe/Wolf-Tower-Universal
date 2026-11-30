@@ -602,5 +602,9 @@
   "На Windows winws использует драйвер WinDivert и запрашивает права администратора через UAC.": {
     "en": "On Windows, winws uses the WinDivert driver and requests administrator approval through UAC.",
     "ce": "Windows тӀехь winws WinDivert драйвер лелош, UAC тӀехь администраторана реза дар деха."
+  },
+  "tpws и sing-box работают с TCP; winws обрабатывает TCP и QUIC Initial. Произвольный UDP и звонки требуют отдельного туннеля.": {
+    "en": "tpws and sing-box handle TCP; winws handles TCP and QUIC Initial. Generic UDP and calls require a separate tunnel.",
+    "ce": "tpws а, sing-box а TCP тӀехь къамел до; winws а TCP а, QUIC Initial а лелош бу. Массо UDP а, телефони а ца дӀахьош бу."
   }
 }
