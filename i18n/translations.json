@@ -566,5 +566,9 @@
   "tpws и sing-box работают только с TCP. Для UDP, QUIC и звонков нужен отдельный сетевой туннель.": {
     "en": "tpws and sing-box handle TCP only. UDP, QUIC and calls require a separate network tunnel.",
     "ce": "tpws а, sing-box а TCP тӀехь къамел до. UDP, QUIC а, телефони а ца дӀахьош бу, иза дӀадахьийта декхар ду."
+  },
+  "Индивидуальные стратегии и автоматический подбор по сервисам доступны в режиме ByeDPI. tpws и sing-box используют собственную общую стратегию для выбранных доменов.": {
+    "en": "Per-service strategies and automatic selection are available in ByeDPI mode. tpws and sing-box use one engine strategy for the selected domains.",
+    "ce": "Декъашхойн стратегеш а, автоматически таллар а ByeDPI режимехь ю. tpws а, sing-box а таллархойн доменашна юкъара стратеги лелош бу."
   }
 }
