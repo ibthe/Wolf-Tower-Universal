@@ -226,6 +226,10 @@ class WinwsEngineProcess extends EventEmitter {
       return false;
     }
     const binDir = path.join(this.resourcesDir, 'bin', 'win32');
+    if (!fs.existsSync(path.join(this.resourcesDir, 'winws-runner.ps1'))) {
+      this.log('В сборке отсутствует внешний PowerShell runner WinDivert.');
+      return false;
+    }
     for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
       if (!fs.existsSync(path.join(binDir, name))) {
         this.log('В сборке отсутствует компонент WinDivert: ' + name);
