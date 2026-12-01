@@ -319,7 +319,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   try {
     const keysDir = path.join(tmp, 'keys');
     fs.mkdirSync(keysDir);
-    const env = { ...process.env, WT_KEYS_DIR: keysDir, WT_PRIVATE_KEY: path.join(keysDir, 'private_key.pem') };
+    const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', WT_KEYS_DIR: keysDir, WT_PRIVATE_KEY: path.join(keysDir, 'private_key.pem') };
     const kg = path.join(root, 'tools', 'license', 'keygen.py');
     const py = (...a) => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     lic.pub = py('init').split('\n').pop().trim();
