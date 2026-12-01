@@ -20,7 +20,8 @@ on:
 
 concurrency:
   group: desktop-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Do not cancel macOS builds when another commit is pushed to the same PR.
+  cancel-in-progress: false
 
 jobs:
   byedpi-windows:
