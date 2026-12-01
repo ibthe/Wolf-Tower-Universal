@@ -17,7 +17,7 @@ const { probeHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
-const { DohSocks, parseDohAnswer, resolve4 } = require('../src/dohsocks');
+const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps } = require('../src/dohsocks');
 const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains } = require('../src/native-engines');
 
 let passed = 0;
@@ -624,6 +624,24 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(answer, 'ok:hi');
     assert.ok(Date.now() - t0 < 3000);
     assert.deepStrictEqual(seen.slice(0, 2), ['203.0.113.7', '127.0.0.1']);
+  });
+
+  await test('DNS-переходник: отменённая медленная попытка не помечает IP как заблокированный', async () => {
+    const seen = [];
+    const fake = await fakeSocksUpstream(['203.0.113.41'], seen);
+    const winner = await raceConnect(fake.address().port, ['203.0.113.41', '127.0.0.1'], 443, {
+      staggerMs: 80,
+      timeoutMs: 500,
+    });
+    assert.strictEqual(winner.ip, '127.0.0.1');
+    winner.up.destroy();
+    const next = await candidateIps('after-race-health.example', async () => ({
+      ips: ['203.0.113.41', '127.0.0.1'],
+      ttl: 60,
+    }));
+    fake.close();
+    assert.deepStrictEqual(next.slice(0, 2), ['203.0.113.41', '127.0.0.1'],
+      'медленный адрес должен остаться первым кандидатом для следующего домена');
   });
 
   await test('DNS-переходник: если адреса www закрыты, берутся адреса соседнего хоста Instagram', async () => {
