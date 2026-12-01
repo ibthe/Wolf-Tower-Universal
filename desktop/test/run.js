@@ -321,14 +321,14 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fs.mkdirSync(keysDir);
     const env = { ...process.env, WT_KEYS_DIR: keysDir, WT_PRIVATE_KEY: path.join(keysDir, 'private_key.pem') };
     const kg = path.join(root, 'tools', 'license', 'keygen.py');
-    const py = (...a) => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const py = (...a) => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     lic.pub = py('init').split('\n').pop().trim();
     lic.any = py('issue', '--days', '30', '--any-device');
     lic.perp = py('issue', '--perpetual', '--any-device');
     lic.dev = py('issue', '--trial', '--device', 'ABCD-EF01-2345');
     lic.other = py('issue', '--days', '30', '--device', 'ABCD-EF01-2345');
   } catch (e) {
-    lic.error = e.message;
+    lic.error = e.message + (e.stderr ? '\\n' + String(e.stderr).trim() : '');
   }
   const mk = (extra = {}) =>
     new License({ store: new Store(fs.mkdtempSync(path.join(tmp, 's-'))), publicKeyB64: lic.pub, machineId: 'test-machine', skewFn: async () => 0, ...extra });
@@ -647,7 +647,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
   await test('DNS-переходник: WhatsApp Web не использует IP-адреса Instagram', async () => {
     const seen = [];
-    const fake = await fakeSocksUpstream(['203.0.113.9'], seen);
+    const fake = await fakeSocksUpstream([], seen);
     const front = new DohSocks({
       upstreamPort: fake.address().port,
       staggerMs: 100,
