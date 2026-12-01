@@ -1,5 +1,6 @@
 name: Desktop build (Windows, macOS)
 # Desktop CI includes native-engine compilation, cross-platform tests, and installer packaging.
+# Python is provisioned on all test runners for the cross-language license integration test.
 on:
   workflow_dispatch:
   pull_request:
