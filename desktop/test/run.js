@@ -321,7 +321,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fs.mkdirSync(keysDir);
     const env = { ...process.env, WT_KEYS_DIR: keysDir, WT_PRIVATE_KEY: path.join(keysDir, 'private_key.pem') };
     const kg = path.join(root, 'tools', 'license', 'keygen.py');
-    const py = (...a) => execFileSync('python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const py = (...a) => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
     lic.pub = py('init').split('\n').pop().trim();
     lic.any = py('issue', '--days', '30', '--any-device');
     lic.perp = py('issue', '--perpetual', '--any-device');
@@ -633,7 +633,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       staggerMs: 100,
       doh: async (name) => {
         if (name === 'www.instagram.com') return { ips: ['203.0.113.8'], ttl: 60 };
-        if (name === 'i.instagram.com') return { ips: ['127.0.0.1'], ttl: 60 };
+        if (name === 'web.whatsapp.com' || name === 'www.whatsapp.com' || name === 'static.whatsapp.net') return { ips: ['127.0.0.1'], ttl: 60 };
         throw new Error('нет');
       },
     });
@@ -645,7 +645,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.ok(seen.includes('127.0.0.1'));
   });
 
-  await test('DNS-переходник: закрытый адрес web.whatsapp.com заменяется рабочим адресом Meta', async () => {
+  await test('DNS-переходник: WhatsApp Web не использует IP-адреса Instagram', async () => {
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.9'], seen);
     const front = new DohSocks({
@@ -662,7 +662,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     await front.stop();
     fake.close();
     assert.strictEqual(answer, 'ok:hi');
-    assert.ok(seen.includes('127.0.0.1'));
+    assert.deepStrictEqual(seen, ['203.0.113.9']);
+    assert.ok(!seen.includes('127.0.0.1'), 'WhatsApp не должен заимствовать IP Instagram');
   });
 
   await test('DNS-переходник: чат WhatsApp (g.whatsapp.net) не получает чужие адреса Meta', async () => {
