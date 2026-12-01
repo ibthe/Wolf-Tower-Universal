@@ -126,6 +126,10 @@ jobs:
           make CC="clang -arch arm64"
           file ciadpi
           lipo ciadpi -verify_arch arm64
+      - name: Install ByeDPI binary
+        run: |
+          mkdir -p desktop/resources/bin/darwin
+          cp third_party/byedpi/ciadpi desktop/resources/bin/darwin/ciadpi
       - name: Build zapret tpws (Apple Silicon)
         run: bash tools/native/build_tpws_desktop.sh darwin arm64 desktop/resources/bin/darwin
       - name: Build sing-box (Apple Silicon)
