@@ -277,7 +277,8 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
           done = true;
           clearTimeout(timer);
           pending.delete(ip);
-          for (const other of pending) markBad(other); // не успели ответить, пока другой адрес уже открылся
+          // Остальные попытки отменяются только потому, что уже найден рабочий адрес.
+          // Отсутствие ответа до победы гонки не доказывает блокировку IP: не штрафуем отменённые попытки.
           for (const s of socks) if (s !== r.up) s.destroy();
           markGood(ip);
           resolve({ ...r, ip });
