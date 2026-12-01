@@ -13,16 +13,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * Маршруты для доменов, которым нужна отдельная стратегия:
- * - googlevideo: TLS-видеопоток отделён от интерфейса YouTube;
+ * - googlevideo и c.youtube.com: видеопотоки YouTube отделены от интерфейса;
  * - WhatsApp Web: HTTPS отделён от Noise-трафика WhatsApp-чата.
- * Стратегии намеренно фиксированы как диагностические профили, не меняя выбор пользователя
- * для основного трафика YouTube/WhatsApp.
+ * Для YouTube не используем безусловный OOB: в пользовательском журнале TCP-соединения
+ * к CDN устанавливались, но TLS ClientHello не получал ни одного байта ответа. Пробуем
+ * TLS record fragmentation + SNI-разбиение, не меняя стратегию интерфейса YouTube.
  */
 function buildRouteSpecs(selection) {
   const active = selection.filter((s) => s.strategy !== 'none');
   const routes = [];
   if (active.some((s) => s.profile.id === 'youtube')) {
-    routes.push({ name: 'YouTube video CDN (chain-oob)', domains: ['googlevideo.com'], strategy: 'chain-oob' });
+    routes.push({ name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' });
   }
   const whatsapp = active.find((s) => s.profile.id === 'whatsapp');
   if (whatsapp) {
