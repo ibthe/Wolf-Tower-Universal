@@ -633,7 +633,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       staggerMs: 100,
       doh: async (name) => {
         if (name === 'www.instagram.com') return { ips: ['203.0.113.8'], ttl: 60 };
-        if (name === 'web.whatsapp.com' || name === 'www.whatsapp.com' || name === 'static.whatsapp.net') return { ips: ['127.0.0.1'], ttl: 60 };
+        if (name === 'i.instagram.com') return { ips: ['127.0.0.1'], ttl: 60 };
         throw new Error('нет');
       },
     });
@@ -653,7 +653,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       staggerMs: 100,
       doh: async (name) => {
         if (name === 'site-a.whatsapp.com') return { ips: ['203.0.113.9'], ttl: 60 };
-        if (name === 'web.whatsapp.com') return { ips: ['127.0.0.1'], ttl: 60 };
+        if (name === 'i.instagram.com') return { ips: ['127.0.0.1'], ttl: 60 };
         throw new Error('нет');
       },
     });
