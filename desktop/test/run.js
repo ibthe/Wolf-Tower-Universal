@@ -177,19 +177,20 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       { profile: wa, strategy: 'disorder0' },
     ]);
     assert.deepStrictEqual(routes, [
-      { name: 'YouTube video CDN (chain-oob)', domains: ['googlevideo.com'], strategy: 'chain-oob' },
+      { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
       { name: 'WhatsApp chat (user strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
       { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' },
       { name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-tlsrec' }]);
-    assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com']]);
+    assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
     const instagramOnly = buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(instagramOnly, []);
     const whatsappOnly = buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]);
     assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me'], ['whatsapp.net']]);
     const router = new DohSocks({ upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
-    assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-oob)');
+    assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
+    assert.strictEqual(router.routeFor('rr1---sn.c.youtube.com').name, 'YouTube video CDN (chain-tlsrec)');
     assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (chain-oob)');
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (user strategy)');
     assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
