@@ -654,6 +654,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       doh: async (name) => {
         if (name === 'site-a.whatsapp.com') return { ips: ['203.0.113.9'], ttl: 60 };
         if (name === 'i.instagram.com') return { ips: ['127.0.0.1'], ttl: 60 };
+        if (['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net'].includes(name)) return { ips: ['203.0.113.9'], ttl: 60 };
         throw new Error('нет');
       },
     });
