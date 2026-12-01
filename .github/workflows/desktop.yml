@@ -19,7 +19,7 @@ on:
       - ".github/workflows/desktop.yml"
 
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
