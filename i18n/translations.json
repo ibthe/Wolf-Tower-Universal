@@ -622,5 +622,153 @@
   "zapret winws: disorder": {
     "en": "zapret winws: disorder",
     "ce": "zapret winws: disorder"
+  },
+  "пробы не завершились или не удалось запустить локальный переходник": {
+    "en": "Probes did not finish or the local adapter could not start",
+    "ce": "Тесташ ца чакхна ялахь, локальни адаптер дӀаяхьа ца луш"
+  },
+  "{0}: ничего не сработало (0/{1}).\n   Этапы отказа: {2}\n   Диагностика {3}: {4}": {
+    "en": "{0}: nothing worked (0/{1}).\n   Failure stages: {2}\n   Diagnostics {3}: {4}",
+    "ce": "{0}: хӀумма а ца кхочуш хилла (0/{1}).\n   ДӀаяларан этапаш: {2}\n   Диагностика {3}: {4}"
+  },
+  "; отказы по этапам: {0}": {
+    "en": "; failures by stage: {0}",
+    "ce": "; этапашца дӀаялараш: {0}"
+  },
+  "{0}: {1} ({2}/{3}, {4} мс, {5} КБ/с), найдено путей: {6}{7}": {
+    "en": "{0}: {1} ({2}/{3}, {4} ms, {5} KB/s), paths found: {6}{7}",
+    "ce": "{0}: {1} ({2}/{3}, {4} мс, {5} КБ/с), карийна некъаш: {6}{7}"
+  },
+  "TCP до {0}:443 не устанавливается. Возможны фильтрация IP, проблема маршрута, отказ сервера или временный сбой; одной попытки недостаточно, чтобы подтвердить IP-блокировку": {
+    "en": "TCP connection to {0}:443 cannot be established. Possible IP filtering, routing issue, server refusal, or temporary failure; one attempt is not enough to confirm IP blocking",
+    "ce": "TCP {0}:443 тӀе хьажа ца ло. IP фильтраци, маршрутехь проблема, сервер отказ яха йолу кхетамаш; цхьана хьажарца IP блокировка тӀечӀагӀа ца ло"
+  },
+  "прямое TCP-соединение и TLS-рукопожатие прошли; HTTP, авторизация и функции приложения этой проверкой не проверялись": {
+    "en": "Direct TCP connection and TLS handshake succeeded; HTTP, authentication, and app functionality were not tested",
+    "ce": "Прямой TCP а TLS handshake а дика хьаладаьлла; HTTP, авторизаци, приложенин функцеш ца хьажийна"
+  },
+  "Не удалось запустить защиту": {
+    "en": "Could not start protection",
+    "ce": "Лардар дӀаяхьа ца ло"
+  },
+  "tpws не запустился": {
+    "en": "tpws did not start",
+    "ce": "tpws дӀаяхьа ца ло"
+  },
+  "Способ обхода не запустился": {
+    "en": "The bypass engine did not start",
+    "ce": "Обходан движок дӀаяхьа ца ло"
+  },
+  "Не удалось запустить маршрутизатор TCP/UDP sing-box": {
+    "en": "Could not start the sing-box TCP/UDP router",
+    "ce": "sing-box TCP/UDP маршрутизатор дӀаяхьа ца ло"
+  },
+  "Подготовка защиты…": {
+    "en": "Preparing protection…",
+    "ce": "Лардар кечдо…"
+  },
+  "Подобрать стратегию tpws": {
+    "en": "Find a tpws strategy",
+    "ce": "tpws стратеги лаха"
+  },
+  "Проверяются только безопасные HTTP/TLS-стратегии tpws. UDP, QUIC и звонки WhatsApp через tpws не поддерживаются.": {
+    "en": "Only safe HTTP/TLS tpws strategies are tested. UDP, QUIC, and WhatsApp calls are not supported through tpws.",
+    "ce": "Текхаш бу къайлахо йолу HTTP/TLS tpws стратегеш. UDP, QUIC а WhatsApp звонкаш а tpws чуьра ца лелош"
+  },
+  "Результат подбора tpws": {
+    "en": "tpws selection result",
+    "ce": "tpws таллам"
+  },
+  "Для выбранного способа стратегия задаётся в «Дополнительно».": {
+    "en": "For the selected engine, configure its strategy in “Advanced”.",
+    "ce": "Хьажаьн движокан стратеги «Дополнительно» чу билла"
+  },
+  "Способ обхода": {
+    "en": "Bypass engine",
+    "ce": "Обходан движок"
+  },
+  "ByeDPI есть всегда. Остальные способы показываются, если вошли в эту сборку. Менять способ можно только при выключенной защите.": {
+    "en": "ByeDPI is always available. Other engines appear when included in this build. You can change the engine only while protection is off.",
+    "ce": "ByeDPI массо хенахь лелош ду. Кхин движокаш сборка чуьра йолуш хӀумма дӀахӀотто. Движок хувца лардар йоьхуш хилча"
+  },
+  "Стратегия tpws (общая для всех сервисов)": {
+    "en": "tpws strategy (shared by all services)",
+    "ce": "tpws стратеги (массо сервисашна йоккха)"
+  },
+  "Экспериментальные стратегии — затрагивают неизвестные TCP-протоколы; возможны сбои. Не подбираются автоматически.": {
+    "en": "Experimental strategies affect unknown TCP protocols and may cause failures. They are not selected automatically.",
+    "ce": "Экспериментальни стратегеш йовзаш йоцу TCP протоколашка дахка; проблемаш хила тарло. Автоматически ца талха"
+  },
+  "tpws обрабатывает TCP. UDP, QUIC и звонки WhatsApp через этот движок не поддерживаются.": {
+    "en": "tpws handles TCP. UDP, QUIC, and WhatsApp calls are not supported by this engine.",
+    "ce": "tpws TCP лелош ду. UDP, QUIC а WhatsApp звонкаш а цу движокца ца лелош"
+  },
+  "DNS для sing-box": {
+    "en": "DNS for sing-box",
+    "ce": "sing-box DNS"
+  },
+  "Системный": {
+    "en": "System",
+    "ce": "Система"
+  },
+  "WARP-аккаунт создан": {
+    "en": "WARP account created",
+    "ce": "WARP аккаунт кхоьллина"
+  },
+  "WARP-аккаунт ещё не создан: без него этот способ не запустится": {
+    "en": "WARP account has not been created yet; this engine cannot start without it",
+    "ce": "WARP аккаунт хӀинца ца кхоьллина; цуьнца движок дӀаяхьа ца ло"
+  },
+  "Создание…": {
+    "en": "Creating…",
+    "ce": "Кхоьллуш…"
+  },
+  "Создать заново": {
+    "en": "Recreate",
+    "ce": "Кхолла хьалха"
+  },
+  "Создать WARP-аккаунт": {
+    "en": "Create WARP account",
+    "ce": "WARP аккаунт кхоьлла"
+  },
+  "Проверка транспортов…": {
+    "en": "Checking transports…",
+    "ce": "Транспортех хьажа…"
+  },
+  "Проверить TCP / UDP / сервисы": {
+    "en": "Check TCP / UDP / services",
+    "ce": "TCP / UDP / сервисаш хьажа"
+  },
+  "Подготовка проверки tpws…": {
+    "en": "Preparing tpws test…",
+    "ce": "tpws хьажар кечдо…"
+  },
+  "Ошибка подбора tpws: {0}": {
+    "en": "tpws selection error: {0}",
+    "ce": "tpws талларан гӀалат: {0}"
+  },
+  "Проверено стратегий tpws: {0}/{1}": {
+    "en": "tpws strategies tested: {0}/{1}",
+    "ce": "tpws стратегеш хьажийна: {0}/{1}"
+  },
+  "Подбор tpws отменён; настройки не изменены": {
+    "en": "tpws selection cancelled; settings were not changed",
+    "ce": "tpws таллам бекъабелла; настройкаш хувцанза йисина"
+  },
+  "tpws: ни одна безопасная TLS/HTTP-стратегия не прошла проверку (0/{0}). Проверьте сеть, DNS и доступность тестовых узлов.": {
+    "en": "tpws: no safe TLS/HTTP strategy passed (0/{0}). Check the network, DNS, and test endpoint availability.",
+    "ce": "tpws: цхьаъ а TLS/HTTP стратеги хьажа ца йоьлла (0/{0}). Сеть, DNS а тест узелашна хьажа"
+  },
+  "tpws: выбрана {0} ({1}/{2} проверок, средняя задержка {3} мс). Проверялись только распознанные HTTP/TLS-подключения. Не проверены Noise, UDP, QUIC и звонки WhatsApp.": {
+    "en": "tpws: selected {0} ({1}/{2} checks, average latency {3} ms). Only recognized HTTP/TLS connections were tested. Noise, UDP, QUIC, and WhatsApp calls were not tested.",
+    "ce": "tpws: {0} таллина ({1}/{2} хьажар, юкъара latency {3} мс). HTTP/TLS йовзаш йолу подключениш хьажийна. Noise, UDP, QUIC а WhatsApp звонкаш а ца хьажийна"
+  },
+  "Индивидуальные стратегии и автоматический подбор по сервисам доступны в режиме ByeDPI. tpws, sing-box и winws используют собственную общую стратегию для выбранных доменов.": {
+    "en": "Per-service strategies and automatic selection are available in ByeDPI mode. tpws, sing-box, and winws use their own shared strategy for selected domains.",
+    "ce": "Сервисашка стратегеш а автоматически таллам а ByeDPI режимехь бу. tpws, sing-box а winws а таллина доменашна йоккха стратеги лелош"
+  },
+  "Бесплатная версия": {
+    "en": "Free version",
+    "ce": "Бакъйолу верси"
   }
 }
