@@ -8,6 +8,7 @@ source "$ROOT/tools/native/versions.env"
 SRC="$ROOT/.native-src/sing-box"
 [ -d "$SRC" ] || { echo "Missing sing-box sources: run tools/native/fetch_sources.sh first" >&2; exit 1; }
 mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
 case "$TARGET_OS/$TARGET_ARCH" in
   windows/amd64) EXT=".exe" ;;
   darwin/arm64) EXT="" ;;
