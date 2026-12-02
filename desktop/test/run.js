@@ -696,6 +696,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: молчащий IP Instagram исключается, если есть здоровый IP соседнего хоста', async () => {
     dohHealth.badUntil.clear();
     dohHealth.familyGood.clear();
+    dohHealth.cache.clear();
     dohHealth.familyGood.set('meta', '203.0.113.88');
     dohHealth.markBad('203.0.113.88');
     const ips = await candidateIps('health-check.instagram.com', async (name) => ({
