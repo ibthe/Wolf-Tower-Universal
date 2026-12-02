@@ -26,6 +26,17 @@ function defaultDesktopEngine(resourcesDir, platform = process.platform) {
   return hasWinwsSupport(resourcesDir, platform) ? 'zapret-winws' : 'byedpi';
 }
 
+/**
+ * Migrate pre-engine-selector installs to the Windows packet engine once.
+ * A user's explicit choice made in the current selector is preserved.
+ */
+function effectiveDesktopEngine(store, resourcesDir, platform = process.platform) {
+  const explicit = store.get('desktopEngineExplicit', false) === true;
+  const saved = store.get('desktopEngine', null);
+  if (explicit && typeof saved === 'string') return saved;
+  return defaultDesktopEngine(resourcesDir, platform);
+}
+
 function canConnect(port) {
   return new Promise((resolve) => {
     const socket = net.connect({ host: '127.0.0.1', port });
@@ -377,4 +388,4 @@ class WinwsEngineProcess extends EventEmitter {
   }
 }
 
-module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, executable, hasWinwsSupport, defaultDesktopEngine };
+module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, executable, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine };
