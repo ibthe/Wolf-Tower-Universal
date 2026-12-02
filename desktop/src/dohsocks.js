@@ -220,21 +220,26 @@ const byHealth = (ips) => {
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
 async function candidateIps(host, doh) {
   const fam = familyOf(host);
-  let own = [];
+  let ownRaw = [];
   try {
-    own = byHealth(await resolve4(host, doh));
+    ownRaw = await resolve4(host, doh);
   } catch (e) {
     if (!fam) throw e;
   }
-  const out = [...own.slice(0, 2)];
+  let out;
   if (fam) {
-    const good = familyGood.get(fam.key);
-    if (good && !isBad(good)) out.push(good);
     const sib = await Promise.allSettled(fam.siblings.map((h) => resolve4(h, doh)));
-    const extra = byHealth(sib.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
-    out.push(...extra.slice(0, 3), ...own.slice(2, 3));
+    const siblingRaw = sib.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    const healthyOwn = ownRaw.filter((ip) => !isBad(ip));
+    const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
+    const good = familyGood.get(fam.key);
+    // A remembered family IP is useful only after a real TLS/application response and while not marked silent.
+    out = healthyOwn.length || healthySibling.length
+      ? [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)]
+      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3)];
+    out.push(...ownRaw.slice(2, 3));
   } else {
-    out.push(...own.slice(2, 4));
+    out = [...byHealth(ownRaw).slice(0, 4)];
   }
   const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
