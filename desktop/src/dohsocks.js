@@ -204,10 +204,18 @@ const BAD_MS = 10 * 60 * 1000;
 const badUntil = new Map(); // ip -> время, до которого адрес считаем закрытым
 const familyGood = new Map(); // семейство -> адрес, на котором соединение прошло
 
-const markBad = (ip) => badUntil.set(ip, Date.now() + BAD_MS);
+const markBad = (ip) => {
+  badUntil.set(ip, Date.now() + BAD_MS);
+  // Не оставляем адрес, который уже молчал на TLS ClientHello, в качестве "рабочего" адреса семейства.
+  for (const [key, value] of familyGood) if (value === ip) familyGood.delete(key);
+};
 const markGood = (ip) => badUntil.delete(ip);
 const isBad = (ip) => (badUntil.get(ip) || 0) > Date.now();
-const byHealth = (ips) => [...ips.filter((i) => !isBad(i)), ...ips.filter(isBad)];
+// Если есть хотя бы один адрес, не помеченный как молчащий, не ставим заведомо плохие адреса впереди него.
+const byHealth = (ips) => {
+  const healthy = ips.filter((i) => !isBad(i));
+  return healthy.length ? healthy : ips;
+};
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
 async function candidateIps(host, doh) {
@@ -221,7 +229,7 @@ async function candidateIps(host, doh) {
   const out = [...own.slice(0, 2)];
   if (fam) {
     const good = familyGood.get(fam.key);
-    if (good) out.push(good);
+    if (good && !isBad(good)) out.push(good);
     const sib = await Promise.allSettled(fam.siblings.map((h) => resolve4(h, doh)));
     const extra = byHealth(sib.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])));
     out.push(...extra.slice(0, 3), ...own.slice(2, 3));
@@ -280,7 +288,7 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
           // Остальные попытки отменяются только потому, что уже найден рабочий адрес.
           // Отсутствие ответа до победы гонки не доказывает блокировку IP: не штрафуем отменённые попытки.
           for (const s of socks) if (s !== r.up) s.destroy();
-          markGood(ip);
+          // TCP/SOCKS CONNECT is not proof that the destination answers TLS; mark healthy only after application data.
           resolve({ ...r, ip });
         },
         fail
@@ -487,8 +495,6 @@ class DohSocks {
       client.write(FAIL(5)); // отказ в соединении
       return client.end();
     }
-    const fam = familyOf(host);
-    if (fam) familyGood.set(fam.key, r.ip);
     // Долгие соединения (WebSocket чата) попадают в журнал только после закрытия, поэтому успех пишем сразу
     this.noteOk(host, r.ip, Date.now() - tRace);
     if (client.destroyed) return r.up.destroy();
@@ -508,6 +514,14 @@ class DohSocks {
     let sent = 0;
     let got = 0;
     let reported = false;
+    let healthConfirmed = false;
+    const confirmHealthy = () => {
+      if (healthConfirmed) return;
+      healthConfirmed = true;
+      markGood(cur.ip);
+      const fam = familyOf(host);
+      if (fam) familyGood.set(fam.key, cur.ip);
+    };
     const report = () => {
       if (reported) return;
       reported = true;
@@ -530,6 +544,7 @@ class DohSocks {
         const reply = await waitFirstByte(cur.up, hello, ms);
         if (client.destroyed) return;
         if (reply) {
+          confirmHealthy();
           got += reply.length;
           client.write(reply);
           break;
@@ -566,7 +581,10 @@ class DohSocks {
       client.destroy();
     });
     client.on('data', (d) => (sent += d.length));
-    up.on('data', (d) => (got += d.length));
+    up.on('data', (d) => {
+      confirmHealthy();
+      got += d.length;
+    });
     client.pipe(up);
     up.pipe(client);
   }
