@@ -34,6 +34,8 @@ function effectiveDesktopEngine(store, resourcesDir, platform = process.platform
   const explicit = store.get('desktopEngineExplicit', false) === true;
   const saved = store.get('desktopEngine', null);
   if (explicit && typeof saved === 'string') return saved;
+  // Preserve prior non-ByeDPI selections; only migrate the legacy default/ambiguous ByeDPI value.
+  if (typeof saved === 'string' && saved !== 'byedpi') return saved;
   return defaultDesktopEngine(resourcesDir, platform);
 }
 
