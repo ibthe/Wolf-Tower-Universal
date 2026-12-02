@@ -18,7 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps } = require('../src/dohsocks');
-const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains } = require('../src/native-engines');
+const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine } = require('../src/native-engines');
 
 let passed = 0;
 const results = [];
@@ -205,6 +205,22 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       '--socks', '--bind-addr=127.0.0.1', '--port=18081', '--split-pos=1', '--disorder',
     ]);
     assert.throws(() => buildTpwsArgs(18080, 'unknown'), /Неизвестная стратегия tpws/);
+  });
+
+  await test('Windows default engine: prefer winws only when the complete runtime is bundled', () => {
+    const resources = path.join(tmp, 'winws-resources');
+    const binDir = path.join(resources, 'bin', 'win32');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(resources, 'winws-runner.ps1'), '# runner');
+    for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
+      fs.writeFileSync(path.join(binDir, name), '');
+    }
+    assert.strictEqual(hasWinwsSupport(resources, 'win32'), true);
+    assert.strictEqual(defaultDesktopEngine(resources, 'win32'), 'zapret-winws');
+    assert.strictEqual(defaultDesktopEngine(resources, 'darwin'), 'byedpi');
+    fs.unlinkSync(path.join(binDir, 'WinDivert64.sys'));
+    assert.strictEqual(hasWinwsSupport(resources, 'win32'), false);
+    assert.strictEqual(defaultDesktopEngine(resources, 'win32'), 'byedpi');
   });
 
   await test('Windows zapret winws: packet filters are scoped to selected HTTPS domains', () => {
