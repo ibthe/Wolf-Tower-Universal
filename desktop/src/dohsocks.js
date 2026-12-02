@@ -504,7 +504,7 @@ class DohSocks {
     if (client.destroyed) return r.up.destroy();
     client.setTimeout(0);
     client.write(r.reply);
-    await this.relay(client, r, { host, port, ips, route, connectMs: Date.now() - tRace });
+    await this.relay(client, r, { host, port, ips, route });
   }
 
   /**
@@ -512,7 +512,7 @@ class DohSocks {
    * соединение, но режет запрос), адрес считается закрытым: запрос повторяется на следующем адресе, а если адресов
    * больше нет, соединение закрывается сразу, а не через 30 секунд, и браузер быстро переключается сам.
    */
-  async relay(client, first, { host, port, ips, route, connectMs }) {
+  async relay(client, first, { host, port, ips, route }) {
     let cur = first;
     const t0 = Date.now();
     let sent = 0;
@@ -525,7 +525,7 @@ class DohSocks {
       markGood(cur.ip);
       const fam = familyOf(host);
       if (fam) familyGood.set(fam.key, cur.ip);
-      this.noteOk(host, cur.ip, connectMs);
+      this.noteOk(host, cur.ip, Date.now() - t0);
     };
     const report = () => {
       if (reported) return;
