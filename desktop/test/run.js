@@ -18,7 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps } = require('../src/dohsocks');
-const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine } = require('../src/native-engines');
+const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine } = require('../src/native-engines');
 
 let passed = 0;
 const results = [];
@@ -221,6 +221,23 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fs.unlinkSync(path.join(binDir, 'WinDivert64.sys'));
     assert.strictEqual(hasWinwsSupport(resources, 'win32'), false);
     assert.strictEqual(defaultDesktopEngine(resources, 'win32'), 'byedpi');
+  });
+
+  await test('Windows migration: legacy ByeDPI preference upgrades once; explicit engine choice is preserved', () => {
+    const resources = path.join(tmp, 'winws-migration');
+    const binDir = path.join(resources, 'bin', 'win32');
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(resources, 'winws-runner.ps1'), '# runner');
+    for (const name of ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']) {
+      fs.writeFileSync(path.join(binDir, name), '');
+    }
+    const legacy = { get: (key, fallback) => ({ desktopEngine: 'byedpi' })[key] ?? fallback };
+    assert.strictEqual(effectiveDesktopEngine(legacy, resources, 'win32'), 'zapret-winws');
+    const manual = { get: (key, fallback) => ({ desktopEngine: 'byedpi', desktopEngineExplicit: true })[key] ?? fallback };
+    assert.strictEqual(effectiveDesktopEngine(manual, resources, 'win32'), 'byedpi');
+    const fresh = { get: (_key, fallback) => fallback };
+    assert.strictEqual(effectiveDesktopEngine(fresh, resources, 'win32'), 'zapret-winws');
+    assert.strictEqual(effectiveDesktopEngine(fresh, resources, 'darwin'), 'byedpi');
   });
 
   await test('Windows zapret winws: packet filters are scoped to selected HTTPS domains', () => {
