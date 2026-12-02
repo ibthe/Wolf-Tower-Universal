@@ -7,7 +7,7 @@ const { buildGroups, enabledIds, supported, BASE, forName } = require('./profile
 const { PacServer } = require('./pac');
 const { DohSocks } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
-const { NativeEngineProcess, WinwsEngineProcess } = require('./native-engines');
+const { NativeEngineProcess, WinwsEngineProcess, defaultDesktopEngine } = require('./native-engines');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -202,6 +202,7 @@ class Engine extends EventEmitter {
   constructor({ resourcesDir, store, config }) {
     super();
     this.resourcesDir = resourcesDir;
+    this.defaultEngine = defaultDesktopEngine(resourcesDir);
     this.bin = binaryPath(resourcesDir);
     this.store = store;
     this.config = config;
@@ -249,7 +250,7 @@ class Engine extends EventEmitter {
       this.log('Не выбран ни один сервис');
       return false;
     }
-    const engineMode = this.store.get('desktopEngine', 'byedpi');
+    const engineMode = this.store.get('desktopEngine', this.defaultEngine);
     if (engineMode !== 'byedpi') {
       const activeSelection = sel.map((s) => ({ ...s, strategy: 'active' }));
       this.log('Движок: ' + engineMode + '; сервисы: ' + activeSelection.map((s) => s.profile.name).join(', '));
