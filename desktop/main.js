@@ -4,7 +4,7 @@ const path = require('path');
 const { Store } = require('./src/store');
 const { loadConfig, forName, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
 const { Engine, ByeDpi, freePort } = require('./src/engine');
-const { hasWinwsSupport, defaultDesktopEngine } = require('./src/native-engines');
+const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engines');
 const i18n = require('./src/i18n');
 const { tr, trf } = i18n;
 const autoprobe = require('./src/autoprobe');
@@ -48,7 +48,7 @@ function snapshot() {
   }
   return {
     platform: process.platform,
-    engineMode: store.get('desktopEngine', defaultDesktopEngine(resourcesDir)),
+    engineMode: effectiveDesktopEngine(store, resourcesDir),
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
       ...(hasWinwsSupport(resourcesDir) ? [{ id: 'zapret-winws', label: tr('zapret winws: split') },
@@ -302,6 +302,7 @@ ipcMain.handle('engine:set', (_e, mode) => {
     }
   }
   store.set('desktopEngine', mode);
+  store.set('desktopEngineExplicit', true);
   pushState();
   return true;
 });
@@ -340,7 +341,7 @@ ipcMain.handle('diag:copy', () => {
     probeReport: probe.report,
     port: engine.socksPort,
     running: engine.running,
-    engineMode: store.get('desktopEngine', defaultDesktopEngine(resourcesDir)),
+    engineMode: effectiveDesktopEngine(store, resourcesDir),
     logs,
   });
   clipboard.writeText(text);
