@@ -235,6 +235,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(effectiveDesktopEngine(legacy, resources, 'win32'), 'zapret-winws');
     const manual = { get: (key, fallback) => ({ desktopEngine: 'byedpi', desktopEngineExplicit: true })[key] ?? fallback };
     assert.strictEqual(effectiveDesktopEngine(manual, resources, 'win32'), 'byedpi');
+    const priorNative = { get: (key, fallback) => ({ desktopEngine: 'singbox-fragment' })[key] ?? fallback };
+    assert.strictEqual(effectiveDesktopEngine(priorNative, resources, 'win32'), 'singbox-fragment');
     const fresh = { get: (_key, fallback) => fallback };
     assert.strictEqual(effectiveDesktopEngine(fresh, resources, 'win32'), 'zapret-winws');
     assert.strictEqual(effectiveDesktopEngine(fresh, resources, 'darwin'), 'byedpi');
