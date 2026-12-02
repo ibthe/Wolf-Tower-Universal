@@ -234,10 +234,10 @@ async function candidateIps(host, doh) {
     const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
     const good = familyGood.get(fam.key);
     // A remembered family IP is useful only after a real TLS/application response and while not marked silent.
-    out = healthyOwn.length || healthySibling.length
-      ? [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)]
-      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3)];
-    out.push(...ownRaw.slice(2, 3));
+    const healthy = [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)];
+    out = healthy.length
+      ? healthy
+      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3), ...ownRaw.slice(2, 3)];
   } else {
     out = [...byHealth(ownRaw).slice(0, 4)];
   }
@@ -500,12 +500,11 @@ class DohSocks {
       client.write(FAIL(5)); // отказ в соединении
       return client.end();
     }
-    // Долгие соединения (WebSocket чата) попадают в журнал только после закрытия, поэтому успех пишем сразу
-    this.noteOk(host, r.ip, Date.now() - tRace);
+    // Успешный SOCKS CONNECT подтверждает только TCP до прокси; реальную доступность сервера подтвердит relay.
     if (client.destroyed) return r.up.destroy();
     client.setTimeout(0);
     client.write(r.reply);
-    await this.relay(client, r, { host, port, ips, route });
+    await this.relay(client, r, { host, port, ips, route, connectMs: Date.now() - tRace });
   }
 
   /**
@@ -513,7 +512,7 @@ class DohSocks {
    * соединение, но режет запрос), адрес считается закрытым: запрос повторяется на следующем адресе, а если адресов
    * больше нет, соединение закрывается сразу, а не через 30 секунд, и браузер быстро переключается сам.
    */
-  async relay(client, first, { host, port, ips, route }) {
+  async relay(client, first, { host, port, ips, route, connectMs }) {
     let cur = first;
     const t0 = Date.now();
     let sent = 0;
@@ -526,6 +525,7 @@ class DohSocks {
       markGood(cur.ip);
       const fam = familyOf(host);
       if (fam) familyGood.set(fam.key, cur.ip);
+      this.noteOk(host, cur.ip, connectMs);
     };
     const report = () => {
       if (reported) return;
