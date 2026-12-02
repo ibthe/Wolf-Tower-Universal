@@ -17,7 +17,7 @@ const { probeHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
-const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps } = require('../src/dohsocks');
+const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
 const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine } = require('../src/native-engines');
 
 let passed = 0;
@@ -677,6 +677,36 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fake.close();
     assert.deepStrictEqual(next.slice(0, 2), ['203.0.113.41', '127.0.0.1'],
       'медленный адрес должен остаться первым кандидатом для следующего домена');
+  });
+
+  await test('DNS-переходник: TCP/SOCKS connect не объявляет IP рабочим до ответа TLS', async () => {
+    dohHealth.badUntil.clear();
+    dohHealth.familyGood.clear();
+    dohHealth.markBad('127.0.0.1');
+    const fake = await fakeSocksUpstream([], []);
+    const winner = await raceConnect(fake.address().port, ['127.0.0.1'], 443, { timeoutMs: 500 });
+    assert.strictEqual(winner.ip, '127.0.0.1');
+    assert.strictEqual(dohHealth.isBad('127.0.0.1'), true,
+      'успешный TCP/SOCKS CONNECT не должен снимать отметку о молчащем TLS IP');
+    winner.up.destroy();
+    fake.close();
+    dohHealth.badUntil.clear();
+  });
+
+  await test('DNS-переходник: молчащий IP Instagram исключается, если есть здоровый IP соседнего хоста', async () => {
+    dohHealth.badUntil.clear();
+    dohHealth.familyGood.clear();
+    dohHealth.familyGood.set('meta', '203.0.113.88');
+    dohHealth.markBad('203.0.113.88');
+    const ips = await candidateIps('health-check.instagram.com', async (name) => ({
+      ips: name === 'health-check.instagram.com' ? ['203.0.113.88'] : ['127.0.0.1'],
+      ttl: 60,
+    }));
+    assert.deepStrictEqual(ips, ['127.0.0.1'],
+      'не следует повторно выбирать IP, который уже принял TCP, но промолчал на TLS');
+    assert.strictEqual(dohHealth.familyGood.has('meta'), false);
+    dohHealth.badUntil.clear();
+    dohHealth.familyGood.clear();
   });
 
   await test('DNS-переходник: если адреса www закрыты, берутся адреса соседнего хоста Instagram', async () => {
