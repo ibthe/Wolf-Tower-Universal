@@ -12,6 +12,20 @@ function executable(resourcesDir, name) {
   return path.join(resourcesDir, 'bin', process.platform, name + ext);
 }
 
+/** True only when the complete Windows packet-engine runtime is bundled. */
+function hasWinwsSupport(resourcesDir, platform = process.platform) {
+  if (platform !== 'win32') return false;
+  const binDir = path.join(resourcesDir, 'bin', 'win32');
+  return fs.existsSync(path.join(resourcesDir, 'winws-runner.ps1')) &&
+    ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin']
+      .every((name) => fs.existsSync(path.join(binDir, name)));
+}
+
+/** Prefer packet-level Windows routing when fully bundled; otherwise keep portable ByeDPI. */
+function defaultDesktopEngine(resourcesDir, platform = process.platform) {
+  return hasWinwsSupport(resourcesDir, platform) ? 'zapret-winws' : 'byedpi';
+}
+
 function canConnect(port) {
   return new Promise((resolve) => {
     const socket = net.connect({ host: '127.0.0.1', port });
@@ -363,4 +377,4 @@ class WinwsEngineProcess extends EventEmitter {
   }
 }
 
-module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, executable };
+module.exports = { NativeEngineProcess, WinwsEngineProcess, buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, executable, hasWinwsSupport, defaultDesktopEngine };
