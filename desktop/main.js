@@ -4,6 +4,7 @@ const path = require('path');
 const { Store } = require('./src/store');
 const { loadConfig, forName, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
 const { Engine, ByeDpi, freePort } = require('./src/engine');
+const { hasWinwsSupport, defaultDesktopEngine } = require('./src/native-engines');
 const i18n = require('./src/i18n');
 const { tr, trf } = i18n;
 const autoprobe = require('./src/autoprobe');
@@ -47,10 +48,10 @@ function snapshot() {
   }
   return {
     platform: process.platform,
-    engineMode: store.get('desktopEngine', 'byedpi'),
+    engineMode: store.get('desktopEngine', defaultDesktopEngine(resourcesDir)),
     engineModes: [
       { id: 'byedpi', label: 'ByeDPI' },
-      ...(process.platform === 'win32' && fs.existsSync(path.join(resourcesDir, 'winws-runner.ps1')) && ['winws.exe', 'WinDivert.dll', 'WinDivert64.sys', 'cygwin1.dll', 'quic_initial_www_google_com.bin'].every((f) => fs.existsSync(path.join(resourcesDir, 'bin', 'win32', f))) ? [{ id: 'zapret-winws', label: tr('zapret winws: split') },
+      ...(hasWinwsSupport(resourcesDir) ? [{ id: 'zapret-winws', label: tr('zapret winws: split') },
         { id: 'zapret-winws-disorder', label: tr('zapret winws: disorder') }] : []),
       ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [
         { id: 'tpws', label: tr('zapret tpws: split') },
@@ -339,7 +340,7 @@ ipcMain.handle('diag:copy', () => {
     probeReport: probe.report,
     port: engine.socksPort,
     running: engine.running,
-    engineMode: store.get('desktopEngine', 'byedpi'),
+    engineMode: store.get('desktopEngine', defaultDesktopEngine(resourcesDir)),
     logs,
   });
   clipboard.writeText(text);
