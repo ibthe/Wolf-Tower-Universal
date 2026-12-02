@@ -610,4 +610,4 @@ class DohSocks {
   }
 }
 
-module.exports = { DohSocks, resolve4, parseDohAnswer, dohResolve, raceConnect, candidateIps };
+module.exports = { DohSocks, resolve4, parseDohAnswer, dohResolve, raceConnect, candidateIps, _test: { markBad, markGood, isBad, badUntil, familyGood } };
