@@ -13,7 +13,7 @@ const { buildGroups, loadConfig, forName, parseRaw, enabledIds, supported, BASE 
 const { buildPac, PacServer } = require('../src/pac');
 const { Store } = require('../src/store');
 const { License } = require('../src/license');
-const { probeHost } = require('../src/probe');
+const { probeHost, measureHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
@@ -80,6 +80,27 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       score({ makeProcess: () => ({ start: async () => false, lastError: 'не найден файл ciadpi', stop: async () => {} }),
         freePort: async () => 1, forName: () => [], profiles: config.profiles, candidates: ['none'], isCancelled: () => false, onProgress() {} }),
       /не удалось запустить ByeDPI: не найден файл ciadpi/);
+  });
+
+  await test('подбор: собирает точные этапы отказа, а не сводит все ошибки к 0/N', async () => {
+    const { score } = require('../src/autoprobe');
+    const diagnostics = {};
+    await score({
+      makeProcess: () => ({ start: async () => true, stop: async () => {} }),
+      makeFront: () => ({ port: 12345, start: async () => {}, stop: async () => {} }),
+      freePort: async () => 12346,
+      forName: () => [],
+      profiles: [{ id: 'sample', probeHosts: ['one.example', 'two.example'] }],
+      candidates: ['none'],
+      isCancelled: () => false,
+      onProgress() {},
+      diagnostics,
+      measure: async (host) => ({ ok: false, stage: 'TLS', why: 'TLS: ECONNRESET', latencyMs: 12, kbps: 0 }),
+    });
+    assert.strictEqual(diagnostics.sample.tested, 2);
+    assert.strictEqual(diagnostics.sample.failed, 2);
+    assert.strictEqual(diagnostics.sample.stages.TLS, 2);
+    assert.strictEqual(diagnostics.sample.examples[0].why, 'TLS: ECONNRESET');
   });
 
   await test('включённые сервисы: по умолчанию все, затем выбор пользователя', () => {
@@ -467,6 +488,13 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const opts = (n) => ({ destPort: ports[n], tls: { ca: tls.cert } });
     await test('проба: большая страница доходит (успех)', async () => assert.strictEqual(await probeHost('test.local', socksPort, 3000, opts('big')), true));
     await test('проба: короткая страница дочитана до конца (успех)', async () => assert.strictEqual(await probeHost('test.local', socksPort, 3000, opts('small')), true));
+    await test('проба: HTTP 403 возвращает конкретную причину отказа', async () => {
+      const r = await measureHost('test.local', socksPort, 3000, opts('forbidden'));
+      assert.strictEqual(r.ok, false);
+      assert.strictEqual(r.stage, 'HTTP');
+      assert.strictEqual(r.statusCode, 403);
+      assert.match(r.why, /HTTP 403/);
+    });
     await test('проба: поток замерзает после 16 КБ (неуспех)', async () => assert.strictEqual(await probeHost('test.local', socksPort, 1500, opts('freeze')), false));
     await test('проба: медленный поток без лимита проходит, с порогом скорости нет (замедление)', async () => {
       const o = opts('slow');
