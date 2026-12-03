@@ -68,6 +68,8 @@ apply_dns() {
     service="$(cat "$STATE/dns/service-$index")"
     networksetup -setdnsservers "$service" 198.18.0.2 || return 1
   done < "$STATE/dns/indexes"
+  dscacheutil -flushcache >/dev/null 2>&1 || true
+  killall -HUP mDNSResponder >/dev/null 2>&1 || true
 }
 
 restore_dns() {
@@ -93,6 +95,8 @@ restore_dns() {
       fi
     fi
   done < "$STATE/dns/indexes"
+  dscacheutil -flushcache >/dev/null 2>&1 || true
+  killall -HUP mDNSResponder >/dev/null 2>&1 || true
   if [ "$failed" -eq 0 ]; then rm -rf "$STATE/dns"; fi
   [ "$failed" -eq 0 ]
 }
