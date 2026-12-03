@@ -24,6 +24,7 @@ const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
 const cache = new Map(); // host -> { ips, exp }
+const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
 const MIN_TTL = 60;
 const MAX_TTL = 600;
 
@@ -116,31 +117,41 @@ async function resolve4(host, doh = dohResolve) {
   const key = host.toLowerCase();
   const hit = cache.get(key);
   if (hit && hit.exp > Date.now()) return hit.ips;
-  let res = null;
-  try {
-    res = await doh(key);
-    dohStat.ok++;
-    dohStat.lastOk = Date.now();
-  } catch (e) {
-    /* DoH недоступен */
-    dohStat.fail++;
-    dohStat.lastFail = Date.now();
-    dohStat.lastErr = e && e.message ? e.message : String(e);
-  }
-  if (!res || !res.ips.length) {
-    // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
-    if (hit && Date.now() - hit.exp < STALE_MS) {
-      dohStat.stale++;
-      cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
-      return hit.ips;
+  if (inflight.has(key)) return inflight.get(key);
+
+  const pending = (async () => {
+    let res = null;
+    try {
+      res = await doh(key);
+      dohStat.ok++;
+      dohStat.lastOk = Date.now();
+    } catch (e) {
+      /* DoH недоступен */
+      dohStat.fail++;
+      dohStat.lastFail = Date.now();
+      dohStat.lastErr = e && e.message ? e.message : String(e);
     }
-    dohStat.system++;
-    const list = await dns.promises.lookup(key, { family: 4, all: true });
-    res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    if (!res || !res.ips.length) {
+      // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
+      if (hit && Date.now() - hit.exp < STALE_MS) {
+        dohStat.stale++;
+        cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
+        return hit.ips;
+      }
+      dohStat.system++;
+      const list = await dns.promises.lookup(key, { family: 4, all: true });
+      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    }
+    const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
+    cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
+    return res.ips;
+  })();
+  inflight.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inflight.get(key) === pending) inflight.delete(key);
   }
-  const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
-  cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
-  return res.ips;
 }
 
 /** Читает из сокета ровно n байт (остаток остаётся в сокете). */
@@ -304,6 +315,7 @@ function resetMemory() {
   pathGoodIp.clear();
   pathGoodGroup.clear();
   cache.clear();
+  inflight.clear();
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
@@ -964,5 +976,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };
