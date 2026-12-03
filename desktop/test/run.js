@@ -42,20 +42,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('macOS utun config sends TCP through ByeDPI and UDP through physical uplink', () => {
     const cfg = buildMacUtunSingBoxConfig({
       inboundPort: 10808,
+      tcpProxyPort: 18080,
       physicalIf: 'en0',
-      fallbackTag: 'whatsapp',
-      routes: [
-        { id: 'whatsapp', port: 18080, domains: ['whatsapp.net'] },
-        { id: 'youtube-video', port: 18081, domains: ['googlevideo.com', 'c.youtube.com'] },
-      ],
+      youtubeEnabled: true,
     });
     assert.strictEqual(cfg.inbounds[0].listen_port, 10808);
-    assert.strictEqual(cfg.outbounds.filter((x) => x.tag === 'byedpi-whatsapp').length, 1);
+    assert.strictEqual(cfg.outbounds.find((x) => x.tag === 'tcp-proxy').server_port, 18080);
     assert.strictEqual(cfg.outbounds.find((x) => x.tag === 'udp-direct').bind_interface, 'en0');
     assert.strictEqual(cfg.route.rules[0].action, 'sniff');
     assert.ok(cfg.route.rules.some((x) => x.domain_suffix?.includes('googlevideo.com') && x.network === 'udp' && x.port === 443 && x.action === 'reject'));
-    assert.ok(cfg.route.rules.some((x) => x.domain_suffix?.includes('googlevideo.com') && x.outbound === 'byedpi-youtube-video'));
-    assert.strictEqual(cfg.route.rules.at(-2).outbound, 'byedpi-whatsapp');
+    assert.strictEqual(cfg.route.rules.at(-2).outbound, 'tcp-proxy');
     assert.strictEqual(cfg.route.rules.at(-1).outbound, 'udp-direct');
   });
 
@@ -70,12 +66,9 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     if (!fs.existsSync(bin)) return;
     const cfg = buildMacUtunSingBoxConfig({
       inboundPort: 10808,
+      tcpProxyPort: 18080,
       physicalIf: 'en0',
-      fallbackTag: 'whatsapp',
-      routes: [
-        { id: 'youtube-video', port: 18081, domains: ['googlevideo.com', 'c.youtube.com'] },
-        { id: 'whatsapp', port: 18080, domains: ['whatsapp.net'] },
-      ],
+      youtubeEnabled: true,
     });
     const file = path.join(tmp, 'macos-utun-singbox.json');
     fs.writeFileSync(file, JSON.stringify(cfg));
