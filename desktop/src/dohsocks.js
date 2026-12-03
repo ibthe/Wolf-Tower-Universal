@@ -963,5 +963,6 @@ module.exports = {
   raceConnect,
   candidateIps,
   dohStat,
+  resetMemory,
   _test: { markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };
