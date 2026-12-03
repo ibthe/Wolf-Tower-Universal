@@ -13,6 +13,9 @@ exports.default = async function afterPack(context) {
     for (const name of require('fs').readdirSync(binDir)) {
       const file = path.join(binDir, name);
       if (!require('fs').statSync(file).isFile()) continue;
+      const kind = execFileSync('file', ['-b', file], { encoding: 'utf8' });
+      // Sign Mach-O binaries only. Shell supervisors/config helpers are resources, not code-signable executables.
+      if (!/Mach-O|Universal binary/.test(kind)) continue;
       require('fs').chmodSync(file, 0o755);
       execFileSync('codesign', ['--force', '--sign', '-', file], { stdio: 'inherit' });
     }
