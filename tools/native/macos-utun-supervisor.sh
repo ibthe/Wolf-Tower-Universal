@@ -227,7 +227,16 @@ if [ "$ACTION" = "start" ]; then
   mkdir -p "$STATE"
   if [ -f "$STATE/supervisor.pid" ]; then
     old="$(cat "$STATE/supervisor.pid" 2>/dev/null || true)"
-    case "$old" in ''|*[!0-9]*) ;; *) if kill -0 "$old" 2>/dev/null; then exit 0; fi ;; esac
+    case "$old" in
+      ''|*[!0-9]*) ;;
+      *)
+        if kill -0 "$old" 2>/dev/null; then
+          old_cmd="$(ps -p "$old" -o command= 2>/dev/null || true)"
+          case "$old_cmd" in *macos-utun-supervisor.sh*supervise*) exit 0 ;; esac
+        fi
+        rm -f "$STATE/supervisor.pid"
+        ;;
+    esac
   fi
   if [ -f "$STATE/dns/indexes" ]; then recover "$STATE" /dev/null || exit 1; fi
   rm -f "$STATE/stop"
