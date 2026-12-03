@@ -16,12 +16,16 @@ const DOH_ENDPOINTS = [
   { host: '1.0.0.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
   { host: '8.8.8.8', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
   { host: '8.8.4.4', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
+  // Independent resolver operator: useful when a provider returns a blocked/poisoned edge IP.
+  { host: '94.140.14.14', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.15.15', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
 // Тогда следующий запрос уходит в "мёртвый" сокет, оба DoH-сервера "не отвечают", и берётся системный DNS с подменой.
 const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
+const dnsSources = new Map(); // hostname -> resolver-specific A answers
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
 const cache = new Map(); // host -> { ips, exp }
 const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
@@ -82,6 +86,7 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
     let left = DOH_ENDPOINTS.length;
     let lastErr;
     const ips = [];
+    const resolvers = [];
     let ttl = Infinity;
     let timer = null;
     let done = false;
@@ -89,12 +94,13 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 });
+      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0, resolvers });
     };
     for (const ep of DOH_ENDPOINTS) {
       dohQuery(ep, name, timeoutMs).then(
         (r) => {
           ips.push(...r.ips);
+          resolvers.push({ server: ep.host, ips: [...r.ips] });
           ttl = Math.min(ttl, r.ttl);
           if (!timer) timer = setTimeout(finish, graceMs);
           if (--left === 0) finish();
@@ -123,6 +129,7 @@ async function resolve4(host, doh = dohResolve) {
     let res = null;
     try {
       res = await doh(key);
+      if (Array.isArray(res.resolvers) && res.resolvers.length) dnsSources.set(key, res.resolvers);
       dohStat.ok++;
       dohStat.lastOk = Date.now();
     } catch (e) {
@@ -574,6 +581,33 @@ class DohSocks {
       [...this.servers.values()].map((srv) => new Promise((r) => srv.close(r)))
     );
     this.servers.clear();
+  }
+
+  /**
+   * Принудительно обновляет DNS одного hostname после отказа маршрута.
+   * Не перезапускает общий прокси и не сбрасывает здоровье других сервисов.
+   */
+  async refreshHost(host) {
+    const key = String(host || '').toLowerCase();
+    if (!key || net.isIP(key)) return [];
+    cache.delete(key);
+    for (const k of [...this.hostFailUntil.keys()]) if (k.startsWith(key + ':')) this.hostFailUntil.delete(k);
+    try {
+      const ips = await resolve4(key, this.doh);
+      if (ips.length) {
+        // Fresh DNS answers take precedence over stale learned addresses for this hostname.
+        hostGood.set(key, { ips: [...new Set(ips)].slice(0, 6), exp: Date.now() + HOST_GOOD_MS });
+        this.log(`DNS: принудительное обновление ${key}: ${ips.join(', ')}`);
+      }
+      const sources = dnsSources.get(key) || [];
+      if (sources.length) {
+        this.log('DNS-источники ' + key + ': ' + sources.map((x) => x.server + '=' + x.ips.join(',')).join('; '));
+      }
+      return ips;
+    } catch (e) {
+      this.log(`DNS: обновление ${key} не удалось: ${e.message}`);
+      return [];
+    }
   }
 
   /** Сброс накопленного состояния (запомненные "плохие" адреса и пути, кэш DNS) и закрытие всех соединений. */
