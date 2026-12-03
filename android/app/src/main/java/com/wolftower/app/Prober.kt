@@ -9,7 +9,16 @@ import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 /** Результат пробы с этапом отказа; detail содержит только тип ошибки, без сетевого содержимого. */
-data class ProbeResult(val ok: Boolean, val latencyMs: Int = 0, val kbps: Int = 0, val stage: String = "UNKNOWN", val detail: String = "")
+data class ProbeResult(
+    val ok: Boolean,
+    val latencyMs: Int = 0,
+    val kbps: Int = 0,
+    val stage: String = "UNKNOWN",
+    val detail: String = "",
+    val socksConnectMs: Int = -1,
+    val tlsHandshakeMs: Int = -1,
+    val firstByteMs: Int = -1,
+)
 
 /** Проверка доступности сайта через локальный SOCKS5 ByeDPI. */
 object Prober {
@@ -41,10 +50,18 @@ object Prober {
     ): ProbeResult {
         var raw: Socket? = null
         val t0 = System.nanoTime()
+        var socksConnectMs = -1
+        var tlsHandshakeMs = -1
+        var firstByteMs = -1
         var stage = "SOCKS_CONNECT"
         return try {
             raw = Socket(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", socksPort)))
-            raw.connect(InetSocketAddress.createUnresolved(host, 443), timeoutMs)
+            val connectStarted = System.nanoTime()
+            try {
+                raw.connect(InetSocketAddress.createUnresolved(host, 443), timeoutMs)
+            } finally {
+                socksConnectMs = ((System.nanoTime() - connectStarted) / 1_000_000).toInt()
+            }
             raw.soTimeout = timeoutMs
             stage = "TLS_HANDSHAKE"
             val ssl = (SSLSocketFactory.getDefault() as SSLSocketFactory)
@@ -53,7 +70,12 @@ object Prober {
             params.endpointIdentificationAlgorithm = "HTTPS"
             ssl.sslParameters = params
             ssl.soTimeout = timeoutMs
-            ssl.startHandshake()
+            val tlsStarted = System.nanoTime()
+            try {
+                ssl.startHandshake()
+            } finally {
+                tlsHandshakeMs = ((System.nanoTime() - tlsStarted) / 1_000_000).toInt()
+            }
             val latencyMs = ((System.nanoTime() - t0) / 1_000_000).toInt()
 
             stage = "HTTP_REQUEST"
@@ -82,6 +104,9 @@ object Prober {
                 } catch (_: SocketTimeoutException) {
                     break
                 }
+                if (n > 0 && firstByteMs < 0) {
+                    firstByteMs = ((System.nanoTime() - startNs) / 1_000_000).toInt()
+                }
                 if (n < 0) {
                     eof = true
                     break
@@ -93,9 +118,19 @@ object Prober {
             if (result == null && eof) result = responseState(response.toByteArray(), minBytes, eof = true)
             val ok = result == true
             val readMs = maxOf(1L, (System.nanoTime() - startNs) / 1_000_000)
-            ProbeResult(ok, latencyMs, if (ok) (total * 1000L / readMs / 1024).toInt() else 0, if (ok) "OK" else "HTTP_RESPONSE", if (ok) "" else "HTTP status/body incomplete or below threshold")
+            ProbeResult(
+                ok, latencyMs,
+                if (ok) (total * 1000L / readMs / 1024).toInt() else 0,
+                if (ok) "OK" else "HTTP_RESPONSE",
+                if (ok) "" else "HTTP status/body incomplete or below threshold",
+                socksConnectMs, tlsHandshakeMs, firstByteMs,
+            )
         } catch (e: Exception) {
-            ProbeResult(false, stage = stage, detail = e.javaClass.simpleName)
+            ProbeResult(
+                false, stage = stage, detail = e.javaClass.simpleName,
+                socksConnectMs = socksConnectMs, tlsHandshakeMs = tlsHandshakeMs,
+                firstByteMs = firstByteMs,
+            )
         } finally {
             try {
                 raw?.close()

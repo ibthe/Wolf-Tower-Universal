@@ -43,9 +43,26 @@ class DohSocksShim(
     private val connectTimeoutMs: Int = 8000,
     private val firstByteMs: Int = 6000,
     private val resolver: (String) -> DohResult? = { Doh.resolve(it) },
+    private val allowSystemDnsFallback: Boolean = true,
 ) {
     companion object {
         private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+        /** Hev reserves 100.64.0.0/10 for synthetic mapdns addresses in this application. */
+        private fun cgnatMapDnsDiagnosis(host: String): String? {
+            val octets = host.split('.').mapNotNull { it.toIntOrNull() }
+            if (octets.size != 4 || octets[0] != 100 || octets[1] !in 64..127 ||
+                !octets.all { it in 0..255 }) return null
+            val active = HevTun2Socks.activeMapDnsSecondOctet
+            return when {
+                active == null ->
+                    "Hev mapdns: в SOCKS пришёл CGNAT IP $host без домена; текущий пул неизвестен"
+                octets[1] != active ->
+                    "Hev mapdns: устаревший виртуальный IP $host вне текущего пула 100.$active.0.0/16"
+                else ->
+                    "Hev mapdns: виртуальный IP $host внутри текущего пула 100.$active.0.0/16, но имя не восстановлено; возможное вытеснение записи LRU"
+            }
+        }
 
         // Веб-хосты WhatsApp обслуживаются теми же серверами, что Instagram и Facebook. Чат (g.whatsapp.net и т. п.)
         // говорит не по HTTPS, ему подходит только свой адрес, поэтому whatsapp.net целиком сюда не входит.
@@ -122,6 +139,16 @@ class DohSocksShim(
         pool.shutdownNow()
     }
 
+    /** Clear DNS and failed-IP state after the underlying network changes. */
+    fun clearNetworkCache() {
+        cache.clear()
+        badUntil.clear()
+        metaGood = null
+        noted.clear()
+        seen.clear()
+        onLog("DoH: DNS/IP cache cleared after network change")
+    }
+
     private fun closeQuiet(s: Socket?) {
         try {
             s?.close()
@@ -173,7 +200,7 @@ class DohSocksShim(
             }
         } catch (_: Exception) {
         }
-        if (ips.isEmpty()) {
+        if (ips.isEmpty() && allowSystemDnsFallback) {
             ips = try {
                 InetAddress.getAllByName(key).filterIsInstance<Inet4Address>().mapNotNull { it.hostAddress }
             } catch (_: Exception) {
@@ -364,8 +391,15 @@ class DohSocksShim(
             }
             val port = ((portBytes[0].toInt() and 0xff) shl 8) or (portBytes[1].toInt() and 0xff)
             val name = host ?: rawAddr!!.joinToString(".") { (it.toInt() and 0xff).toString() }
+            cgnatMapDnsDiagnosis(name)?.let { note("hev-mapdns:$name", 15_000, it) }
 
+            val dnsStarted = System.nanoTime()
             val ips = candidateIps(name)
+            val dnsMs = (System.nanoTime() - dnsStarted) / 1_000_000
+            note(
+                "timing-dns:$name", 20_000,
+                "Timing $name: DNS/DoH=${dnsMs}ms, IPv4 candidates=${ips.size}",
+            )
             if (ips.isEmpty()) {
                 note("dns:$name", 30_000, "DNS: не удалось определить адрес $name")
                 reply(cout, 4)
@@ -377,8 +411,14 @@ class DohSocksShim(
             }
 
             val err = arrayOfNulls<String>(1)
+            val tRaceNs = System.nanoTime()
             val tRace = System.currentTimeMillis()
             val w = race(ips, portBytes, route?.port ?: upstreamPort, err)
+            val tcpMs = (System.nanoTime() - tRaceNs) / 1_000_000
+            note(
+                "timing-tcp:$name", 20_000,
+                "Timing $name: upstream TCP/SOCKS connect=${tcpMs}ms",
+            )
             if (w == null) {
                 note(
                     "conn:$name", 30_000,
@@ -409,7 +449,13 @@ class DohSocksShim(
                 var attempt = 0
                 while (true) {
                     val ms = if (attempt == 0) firstByteMs else maxOf(2500, firstByteMs - 2000)
+                    val tlsFlightStarted = System.nanoTime()
                     val first = firstReply(cur.sock, hello, ms)
+                    val tlsFlightMs = (System.nanoTime() - tlsFlightStarted) / 1_000_000
+                    note(
+                        "timing-tls:$name", 20_000,
+                        "Timing $name: first server TLS flight=${tlsFlightMs}ms",
+                    )
                     if (first != null) {
                         got += first.size
                         cout.write(first)
