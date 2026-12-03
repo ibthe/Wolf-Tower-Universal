@@ -53,6 +53,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     );
     assert.deepStrictEqual(resolved, ['2001:db8::1234']);
     assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').toString('hex'), '20010db8000000000000000000001234');
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'main', port: 18080 }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60']);
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'direct', direct: true }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60', '2a03:2880:f213:c3::167']);
     dohHealth.resetMemory();
   });
 
