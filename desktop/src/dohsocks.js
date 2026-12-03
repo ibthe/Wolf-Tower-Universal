@@ -23,28 +23,31 @@ const DOH_ENDPOINTS = [
 const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
-const cache = new Map(); // host -> { ips, exp }
-const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
+const cache = new Map(); // IPv4 host -> { ips, exp }
+const inflight = new Map();
+const cache6 = new Map(); // IPv6 host -> { ips, exp }
+const inflight6 = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
 const MIN_TTL = 60;
 const MAX_TTL = 600;
 
 /** Достаёт IPv4-адреса (запись типа A) и TTL из ответа DoH в формате JSON. */
-function parseDohAnswer(json) {
+function parseDohAnswer(json, family = 4) {
   if (!json || json.Status !== 0 || !Array.isArray(json.Answer)) return { ips: [], ttl: 0 };
-  const a = json.Answer.filter((r) => r && r.type === 1 && net.isIPv4(String(r.data)));
+  const recordType = family === 6 ? 28 : 1;
+  const a = json.Answer.filter((r) => r && r.type === recordType && net.isIP(String(r.data)) === family);
   return {
     ips: a.map((r) => String(r.data)),
     ttl: a.length ? Math.min(...a.map((r) => Number(r.TTL) || 0)) : 0,
   };
 }
 
-function dohQuery(ep, name, timeoutMs, localAddress = null) {
+function dohQuery(ep, name, timeoutMs, localAddress = null, recordType = 'A') {
   return new Promise((resolve, reject) => {
     const opts = {
       host: ep.host,
       servername: ep.servername,
       port: ep.port || 443,
-      path: `${ep.path}?name=${encodeURIComponent(name)}&type=A`,
+      path: `${ep.path}?name=${encodeURIComponent(name)}&type=${recordType}`,
       method: 'GET',
       headers: { Accept: 'application/dns-json', Host: ep.authority },
       agent,
@@ -60,7 +63,7 @@ function dohQuery(ep, name, timeoutMs, localAddress = null) {
       res.on('data', (d) => parts.push(d));
       res.on('end', () => {
         try {
-          const r = parseDohAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')));
+          const r = parseDohAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')), recordType === 'AAAA' ? 6 : 4);
           r.ips.length ? resolve(r) : reject(new Error('нет записей A'));
         } catch (e) {
           reject(e);
@@ -78,7 +81,7 @@ function dohQuery(ep, name, timeoutMs, localAddress = null) {
  * на остальные: разные серверы отдают разные адреса, а часть адресов провайдер может блокировать по IP
  * (например, у Instagram один адрес закрыт, а другой открывается).
  */
-function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null) {
+function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, recordType = 'A') {
   return new Promise((resolve, reject) => {
     let left = DOH_ENDPOINTS.length;
     let lastErr;
@@ -93,7 +96,7 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null) 
       resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 });
     };
     for (const ep of DOH_ENDPOINTS) {
-      dohQuery(ep, name, timeoutMs, localAddress).then(
+      dohQuery(ep, name, timeoutMs, localAddress, recordType).then(
         (r) => {
           ips.push(...r.ips);
           ttl = Math.min(ttl, r.ttl);
@@ -152,6 +155,44 @@ async function resolve4(host, doh = dohResolve, lookup = dns.promises.lookup) {
     return await pending;
   } finally {
     if (inflight.get(key) === pending) inflight.delete(key);
+  }
+}
+
+async function resolve6(host, doh = (name) => dohResolve(name, 3000, 250, null, 'AAAA'), lookup = dns.promises.lookup) {
+  const literal = String(host).split('%')[0];
+  if (net.isIP(literal) === 6) return [literal];
+  const key = String(host).toLowerCase();
+  const hit = cache6.get(key);
+  if (hit && hit.exp > Date.now()) return hit.ips;
+  if (inflight6.has(key)) return inflight6.get(key);
+  const pending = (async () => {
+    let res = null;
+    try {
+      res = await doh(key);
+      dohStat.ok++;
+      dohStat.lastOk = Date.now();
+    } catch (e) {
+      dohStat.fail++;
+      dohStat.lastFail = Date.now();
+      dohStat.lastErr = e && e.message ? e.message : String(e);
+    }
+    if (!res || !res.ips.length) {
+      if (hit && Date.now() - hit.exp < STALE_MS) {
+        dohStat.stale++;
+        cache6.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
+        return hit.ips;
+      }
+      dohStat.system++;
+      const list = await lookup(key, { family: 6, all: true });
+      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    }
+    const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
+    cache6.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
+    return res.ips;
+  })();
+  inflight6.set(key, pending);
+  try { return await pending; } finally {
+    if (inflight6.get(key) === pending) inflight6.delete(key);
   }
 }
 
@@ -320,18 +361,25 @@ function resetMemory() {
   pathGoodGroup.clear();
   cache.clear();
   inflight.clear();
+  cache6.clear();
+  inflight6.clear();
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
-async function candidateIps(host, doh, lookup = dns.promises.lookup) {
+async function candidateIps(host, doh, lookup = dns.promises.lookup, doh6 = (name) => dohResolve(name, 3000, 250, null, 'AAAA')) {
+  const literal = String(host).split('%')[0];
+  if (net.isIP(literal)) return [literal];
   const fam = familyOf(host);
   const remembered = hostGood.get(host.toLowerCase());
   const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
-  let ownRaw = [];
-  try {
-    ownRaw = await resolve4(host, doh, lookup);
-  } catch (e) {
-    if (!fam && !rememberedIps.length) throw e;
+  const [v4, v6] = await Promise.allSettled([
+    resolve4(host, doh, lookup),
+    resolve6(host, doh6, lookup),
+  ]);
+  const ownRaw = v4.status === 'fulfilled' ? v4.value : [];
+  const own6 = v6.status === 'fulfilled' ? v6.value : [];
+  if (!ownRaw.length && !own6.length && !fam && !rememberedIps.length) {
+    throw (v4.status === 'rejected' ? v4.reason : v6.reason);
   }
   let out;
   if (fam) {
@@ -340,15 +388,13 @@ async function candidateIps(host, doh, lookup = dns.promises.lookup) {
     const healthyOwn = ownRaw.filter((ip) => !isBad(ip));
     const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
     const good = familyGood.get(fam.key);
-    // A remembered family IP is useful only after a real TLS/application response and while not marked silent.
     const healthy = [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)];
     out = healthy.length
-      ? healthy
-      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3), ...ownRaw.slice(2, 3)];
+      ? [...healthy, ...own6]
+      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3), ...ownRaw.slice(2, 3), ...own6];
   } else {
-    out = [...byHealth(ownRaw).slice(0, 4)];
+    out = [...byHealth(ownRaw).slice(0, 4), ...own6];
   }
-  // Сначала адреса, с которых именно этот hostname уже отдавал данные; DNS может вернуть мёртвый edge.
   out = [...rememberedIps, ...out];
   const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
@@ -483,6 +529,7 @@ class DohSocks {
     log = () => {},
     doh = dohResolve,
     lookup = dns.promises.lookup,
+    doh6 = (name) => dohResolve(name, 3000, 250, null, 'AAAA'),
     staggerMs = 1500,
     connectTimeoutMs = 8000,
     firstByteMs = 6000,
@@ -502,6 +549,7 @@ class DohSocks {
     this.log = log;
     this.doh = doh;
     this.lookup = lookup;
+    this.doh6 = doh6;
     this.staggerMs = staggerMs;
     this.connectTimeoutMs = connectTimeoutMs;
     this.firstByteMs = firstByteMs;
@@ -736,7 +784,7 @@ class DohSocks {
 
     let ips;
     try {
-      ips = await candidateIps(host, this.doh, this.lookup);
+      ips = await candidateIps(host, this.doh, this.lookup, this.doh6);
     } catch (e) {
       this.noteFail(host, e.message);
       client.write(FAIL(4)); // хост недостижим
