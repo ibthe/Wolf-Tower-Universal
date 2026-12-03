@@ -401,6 +401,7 @@ class Engine extends EventEmitter {
       this.log('Для utun включите хотя бы один сервис');
       return false;
     }
+    this.macosUtunStarting = true;
     try {
       // Remove our stale PAC before installing a system-wide TUN route; preserve the user's original proxy settings.
       if (this.store.get('sysproxyInstalled', false)) {
@@ -478,13 +479,12 @@ class Engine extends EventEmitter {
       await this.macTun.start({ socksPort: this.macSingBox.port, pids });
       this.socksPort = this.macSingBox.port;
       this.running = true;
+      this.macosUtunStarting = false;
       const onExit = (what) => {
         if (!this.running || this.restarting) return;
         this.log(what + ' завершился во время работы utun; выполняю безопасное выключение');
         this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка остановки utun: ' + e.message));
       };
-      if (this.bye) this.bye.once('exit', () => onExit('Основной ByeDPI'));
-      for (const x of this.extra) x.once('exit', () => onExit('Дополнительный ByeDPI'));
       if (this.macSingBox.proc) this.macSingBox.proc.once('exit', () => onExit('sing-box'));
       this.log('Защита включена: utun -> sing-box; TCP -> ByeDPI; UDP -> физический интерфейс ' + physicalIf);
       this.log('WhatsApp без SNI использует основной TCP-маршрут; YouTube QUIC/UDP 443 отклоняется для TCP fallback.');
@@ -506,6 +506,7 @@ class Engine extends EventEmitter {
         this.bye = null;
       }
       this.byedpiEnv = {};
+      this.macosUtunStarting = false;
       this.spec = null;
       this.running = false;
       return false;
@@ -534,6 +535,12 @@ class Engine extends EventEmitter {
       this.extra.push(extra);
     }
     const onExit = (what) => () => {
+      if (this.macosUtunStarting || this.macTun) {
+        if (!this.running || this.restarting) return;
+        this.log(what + ' завершился во время работы utun; выполняю безопасное выключение');
+        this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка остановки utun: ' + e.message));
+        return;
+      }
       if (this.restarting || !this.running || this.bye !== bye) return;
       this.onUnexpectedExit(what);
     };
