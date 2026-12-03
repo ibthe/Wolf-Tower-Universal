@@ -113,7 +113,8 @@ cleanup() {
   delete_route_if_ours ::/1 -inet6
   delete_route_if_ours 8000::/1 -inet6
   delete_doh_routes
-  restore_dns || echo "[$(date)] WARNING: failed to restore one or more DNS services"
+  DNS_RESTORE_FAILED=0
+  restore_dns || { DNS_RESTORE_FAILED=1; echo "[$(date)] WARNING: failed to restore one or more DNS services"; }
   if [ -n "$HEV_PID" ] && kill -0 "$HEV_PID" 2>/dev/null; then
     cmd="$(ps -p "$HEV_PID" -o command= 2>/dev/null || true)"
     case "$cmd" in *hev-socks5-tunnel*) kill -TERM "$HEV_PID" 2>/dev/null || true; sleep 1; kill -KILL "$HEV_PID" 2>/dev/null || true ;; esac
@@ -134,7 +135,9 @@ cleanup() {
     done < "$PIDS"
   fi
   rm -f "$STATE/supervisor.pid"
-  if [ "$FAILURE" -eq 0 ]; then printf 'STOPPED\n' > "$STATE/state"; fi
+  if [ "$FAILURE" -eq 0 ]; then
+    if [ "$DNS_RESTORE_FAILED" -eq 0 ]; then printf 'STOPPED\n' > "$STATE/state"; else printf 'STOPPED_DNS_RESTORE_FAILED\n' > "$STATE/state"; fi
+  fi
 }
 
 recover() {
@@ -168,7 +171,8 @@ recover() {
   delete_route_if_ours ::/1 -inet6
   delete_route_if_ours 8000::/1 -inet6
   delete_doh_routes
-  restore_dns || true
+  dns_restore_ok=0
+  restore_dns || dns_restore_ok=1
   if [ -f "$STATE/hev.pid" ]; then
     hp="$(cat "$STATE/hev.pid" 2>/dev/null || true)"
     case "$hp" in
@@ -204,7 +208,12 @@ recover() {
     done < "$PIDS"
   fi
   rm -f "$STATE/supervisor.pid"
-  printf 'STOPPED\n' > "$STATE/state"
+  if [ "$dns_restore_ok" -eq 0 ]; then
+    printf 'STOPPED\n' > "$STATE/state"
+  else
+    printf 'FAILED DNS restore; backup retained\n' > "$STATE/state"
+    return 1
+  fi
 }
 
 ACTION="$1"
@@ -220,7 +229,7 @@ if [ "$ACTION" = "start" ]; then
     old="$(cat "$STATE/supervisor.pid" 2>/dev/null || true)"
     case "$old" in ''|*[!0-9]*) ;; *) if kill -0 "$old" 2>/dev/null; then exit 0; fi ;; esac
   fi
-  if [ -f "$STATE/dns/indexes" ]; then recover "$STATE" /dev/null; fi
+  if [ -f "$STATE/dns/indexes" ]; then recover "$STATE" /dev/null || exit 1; fi
   rm -f "$STATE/stop"
   nohup /bin/bash "$0" supervise "$CONFIG" "$STATE" "$HEV" "$PIDS" "$LOG" "$PHYS_IF" "$PHYS_GW" >/dev/null 2>&1 </dev/null &
   echo $! > "$STATE/supervisor.pid"
