@@ -1331,6 +1331,31 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fake.close();
   });
 
+  await test('DNS-переходник: TCP-узел без SOCKS-ответа не вызывает повторные полные таймауты', async () => {
+    const seen = [];
+    const fake = await fakeSocksUpstream(['203.0.113.78'], seen);
+    const front = new DohSocks({
+      upstreamPort: fake.address().port,
+      directFallback: false,
+      connectTimeoutMs: 350,
+      doh: async () => ({ ips: ['203.0.113.78'], ttl: 60 }),
+    });
+    await front.start();
+    const t0 = Date.now();
+    const first = await viaFrontTls(front, 'tcp-silent.example');
+    assert.strictEqual(first, 'fail:4', first);
+    assert.ok(Date.now() - t0 >= 250, 'первая попытка действительно ждёт таймаут SOCKS');
+    assert.ok(front.hostFailUntil.has('tcp-silent.example:443'));
+    const t1 = Date.now();
+    const second = await viaFrontTls(front, 'tcp-silent.example');
+    assert.strictEqual(second, 'fail:4', second);
+    assert.ok(Date.now() - t1 < 300, 'повторный запрос не ждёт TCP/SOCKS таймаут');
+    assert.strictEqual(front.counters.fastFail, 1);
+    front.resetState();
+    await front.stop();
+    fake.close();
+  });
+
   console.log(results.join('\n'));
   console.log(`\nПройдено проверок: ${passed}${process.exitCode ? ', ЕСТЬ ОШИБКИ' : ''}`);
   fs.rmSync(tmp, { recursive: true, force: true });
