@@ -60,6 +60,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('macOS utun supervisor script has valid shell syntax', () => {
+    if (process.platform === 'win32') return;
     execFileSync('bash', ['-n', path.join(root, 'tools', 'native', 'macos-utun-supervisor.sh')]);
   });
 
