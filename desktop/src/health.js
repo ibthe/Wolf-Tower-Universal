@@ -11,7 +11,7 @@ const { socks5Connect } = require('./probe');
  */
 
 function parseHttpStatus(line) {
-  const match = /^HTTP\\/1\\.[01]\\s+(\\d{3})(?:\\s|$)/i.exec(String(line || '').trim());
+  const match = /^HTTP\/1\.[01]\s+(\d{3})(?:\s|$)/i.exec(String(line || '').trim());
   return match ? Number(match[1]) : 0;
 }
 
@@ -37,7 +37,7 @@ function probeVia(port, host, timeoutMs, destPort = 443) {
       }
       resolve({ ...r, ms: Date.now() - t0 });
     };
-    const timer = setTimeout(() => done({ ok: false, why: raw ? 'TLS: сервер не ответил за ' + timeoutMs + ' мс' : 'SOCKS: нет ответа за ' + timeoutMs + ' мс' }), timeoutMs + 500);
+    const timer = setTimeout(() => done({ ok: false, why: raw ? 'TLS/HTTP: сервер не ответил за ' + timeoutMs + ' мс' : 'SOCKS: нет ответа за ' + timeoutMs + ' мс' }), timeoutMs + 500);
     socks5Connect(port, host, destPort, timeoutMs).then(
       (sock) => {
         raw = sock;
@@ -46,11 +46,11 @@ function probeVia(port, host, timeoutMs, destPort = 443) {
         let responseHead = '';
         secure.once('secureConnect', () => {
           // TLS handshake alone is insufficient: the browser needs an application response, not just a live socket.
-          secure.write(`GET / HTTP/1.1\\r\\nHost: ${host}\\r\\nUser-Agent: WolfTower-Health/1.0\\r\\nAccept: */*\\r\\nRange: bytes=0-0\\r\\nConnection: close\\r\\n\\r\\n`);
+          secure.write(`GET / HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: WolfTower-Health/1.0\r\nAccept: */*\r\nRange: bytes=0-0\r\nConnection: close\r\n\r\n`);
         });
         secure.on('data', (chunk) => {
           responseHead += chunk.toString('latin1');
-          const end = responseHead.indexOf('\\r\\n');
+          const end = responseHead.indexOf('\r\n');
           if (end < 0 && responseHead.length < 8192) return;
           const statusCode = parseHttpStatus(end >= 0 ? responseHead.slice(0, end) : responseHead);
           if (statusCode >= 200 && statusCode <= 599) return done({ ok: true, statusCode, why: 'HTTP ' + statusCode });
