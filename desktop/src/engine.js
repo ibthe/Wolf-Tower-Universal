@@ -42,14 +42,14 @@ function buildRouteSpecs(selection) {
       });
     }
     routes.push({
-      name: 'WhatsApp Web (chain-oob)',
+      name: 'WhatsApp Web (selected strategy)',
       domains: ['whatsapp.com', 'wa.me'],
-      strategy: 'chain-oob',
+      strategy: whatsapp.strategy,
     });
     routes.push({
-      name: 'WhatsApp media/CDN (chain-oob)',
+      name: 'WhatsApp media/CDN (selected strategy)',
       domains: ['whatsapp.net'],
-      strategy: 'chain-oob',
+      strategy: whatsapp.strategy,
     });
   }
   return routes;
