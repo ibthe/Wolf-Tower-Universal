@@ -720,12 +720,12 @@ class DohSocks {
     }
     const port = (await readExact(client, 2)).readUInt16BE(0);
 
-    const hostKey = host.toLowerCase();
+    const hostKey = host.toLowerCase() + ':' + port;
     const retryUntil = this.hostFailUntil.get(hostKey) || 0;
     if (retryUntil > Date.now()) {
       this.counters.fastFail++;
       const waitSec = Math.max(1, Math.ceil((retryUntil - Date.now()) / 1000));
-      this.noteOnce(host + '^', `Узел ${host} недавно не ответил ни по одному пути: быстрый отказ, новая проверка через ${waitSec} с`);
+      this.noteOnce(hostKey + '^', `Узел ${host}:${port} недавно не ответил ни по одному пути: быстрый отказ, новая проверка через ${waitSec} с`);
       client.write(FAIL(4)); // узел недоступен; не заставляем браузер держать повторный запрос на таймаутах
       return client.end();
     }
@@ -771,6 +771,7 @@ class DohSocks {
     }
     if (!r) {
       this.noteFail(host, lastErr ? lastErr.message : 'нет путей', ips);
+      this.coolHost(hostKey, host, port, 'все пути подключения отказали');
       // Код 4 (узел недоступен), а не 5 (отказ): так браузер понимает, что не отвечает адрес назначения, а сам прокси
       // исправен, и не помечает прокси неработающим (иначе он на время уходит напрямую, а там сервис заблокирован).
       client.write(FAIL(4));
@@ -932,7 +933,7 @@ class DohSocks {
       if (healthConfirmed) return;
       healthConfirmed = true;
       markGood(cur.ip);
-      this.hostFailUntil.delete(host.toLowerCase());
+      this.hostFailUntil.delete(host.toLowerCase() + ':' + port);
       this.learnGood(host, cur.ip);
       this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
@@ -953,11 +954,7 @@ class DohSocks {
       if (client.destroyed) return;
       if (!win) {
         this.counters.silent++;
-        this.hostFailUntil.set(host.toLowerCase(), Date.now() + HOST_RETRY_MS);
-        if (this.hostFailUntil.size > 500) {
-          for (const [h, until] of this.hostFailUntil) if (until <= Date.now()) this.hostFailUntil.delete(h);
-          while (this.hostFailUntil.size > 500) this.hostFailUntil.delete(this.hostFailUntil.keys().next().value);
-        }
+        this.coolHost(host.toLowerCase() + ':' + port, host, port, 'TLS не ответил ни по одному пути');
         rec.closer = 'прокси (нет ответа сервера)';
         this.noteSilent(host, cur.ip, false);
         return client.destroy();
@@ -997,6 +994,15 @@ class DohSocks {
     };
     client.pipe(up);
     up.pipe(client);
+  }
+
+  coolHost(key, host, port, reason) {
+    this.hostFailUntil.set(key, Date.now() + HOST_RETRY_MS);
+    if (this.hostFailUntil.size > 500) {
+      for (const [h, until] of this.hostFailUntil) if (until <= Date.now()) this.hostFailUntil.delete(h);
+      while (this.hostFailUntil.size > 500) this.hostFailUntil.delete(this.hostFailUntil.keys().next().value);
+    }
+    this.noteOnce(key + '^', `Узел ${host}:${port}: ${reason}; повторная проверка через ${HOST_RETRY_MS / 1000} с`);
   }
 
   rememberHealthy(label, host, ip) {
