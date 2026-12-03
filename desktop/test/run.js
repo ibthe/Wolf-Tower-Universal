@@ -226,8 +226,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       { profile: wa, strategy: 'disorder+udp' },
     ]);
     assert(args.includes('-a1'), 'UDP-параметр остаётся в профиле WhatsApp');
-    const ytStart = args.indexOf(':youtube.com');
-    const igStart = args.indexOf(':instagram.com');
+    const ytStart = args.findIndex((x) => x.startsWith(':youtube.com '));
+    const igStart = args.findIndex((x) => x.startsWith(':instagram.com '));
     assert(ytStart >= 0 && igStart >= 0);
     assert.deepStrictEqual(args.slice(ytStart + 1, args.indexOf('--auto=none', ytStart)), forName('chain-tlsrec'));
     assert.deepStrictEqual(args.slice(igStart + 1, args.indexOf('--auto=none', igStart)), forName('chain-mix2'));
