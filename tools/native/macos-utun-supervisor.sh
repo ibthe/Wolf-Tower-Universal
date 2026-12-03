@@ -52,7 +52,28 @@ cleanup() {
   if [ "$FAILURE" -eq 0 ]; then printf 'STOPPED\n' > "$STATE/state"; fi
 }
 
-if [ "\${1:-}" = "start" ]; then
+if [ "${1:-}" = "recover" ]; then
+  STATE="$2"; PIDS="$3"; TUN_IF="utun1"
+  if route -n get 0.0.0.0/1 2>/dev/null | grep -q "interface: $TUN_IF"; then route -n delete -inet 0.0.0.0/1 >/dev/null 2>&1 || true; fi
+  if route -n get 128.0.0.0/1 2>/dev/null | grep -q "interface: $TUN_IF"; then route -n delete -inet 128.0.0.0/1 >/dev/null 2>&1 || true; fi
+  if route -n get ::/1 2>/dev/null | grep -q "interface: $TUN_IF"; then route -n delete -inet6 ::/1 >/dev/null 2>&1 || true; fi
+  if route -n get 8000::/1 2>/dev/null | grep -q "interface: $TUN_IF"; then route -n delete -inet6 8000::/1 >/dev/null 2>&1 || true; fi
+  if [ -f "$STATE/hev.pid" ]; then
+    hp="$(cat "$STATE/hev.pid" 2>/dev/null || true)"
+    case "$hp" in *[!0-9]*|'') ;; *) [ "$hp" -gt 1 ] && kill -TERM "$hp" 2>/dev/null || true ;; esac
+  fi
+  if [ -f "$PIDS" ]; then
+    while IFS= read -r pid; do
+      case "$pid" in ''|*[!0-9]*) continue ;; esac
+      [ "$pid" -gt 1 ] && kill -TERM "$pid" 2>/dev/null || true
+    done < "$PIDS"
+  fi
+  rm -f "$STATE/supervisor.pid"
+  printf 'STOPPED\n' > "$STATE/state"
+  exit 0
+fi
+
+if [ "${1:-}" = "start" ]; then
   shift
   CONFIG="$1"; STATE="$2"; HEV="$3"; PIDS="$4"; LOG="$5"
   mkdir -p "$STATE"
@@ -67,7 +88,7 @@ if [ "\${1:-}" = "start" ]; then
   exit 0
 fi
 
-if [ "\${1:-}" != "supervise" ]; then
+if [ "${1:-}" != "supervise" ]; then
   echo "usage: $0 start CONFIG STATE_DIR HEV_BIN PIDS LOG" >&2
   exit 2
 fi
