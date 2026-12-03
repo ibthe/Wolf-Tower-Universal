@@ -120,7 +120,7 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
       if (!headerDone || statusCode < 200 || statusCode >= 400) return false;
       if (statusCode === 204 || statusCode === 304) return true;
       if (chunked) return total >= minBytes;
-      if (contentLength !== null) return total >= contentLength && (total >= minBytes || total === contentLength);
+      if (contentLength !== null) return total >= minBytes || total === contentLength;
       return total >= minBytes;
     };
     const failIncomplete = () => {
