@@ -52,7 +52,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       async () => { throw new Error('system DNS must not be used'); },
     );
     assert.deepStrictEqual(resolved, ['2001:db8::1234']);
-    assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').length, 16);
+    assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').toString('hex'), '20010db8000000000000000000001234');
     dohHealth.resetMemory();
   });
 
