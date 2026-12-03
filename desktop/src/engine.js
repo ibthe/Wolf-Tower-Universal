@@ -460,6 +460,7 @@ class Engine extends EventEmitter {
         log: (m) => this.log(m),
         doh: (name) => dohResolve(name, 3000, 250, physicalIp, 'A'),
         doh6: (name) => dohResolve(name, 3000, 250, physicalIp, 'AAAA'),
+        ipv6Upstream: true,
         lookup: async () => { throw new Error('system DNS disabled in full utun mode to prevent mapdns recursion'); },
         directFallback: false,
         known: this.store.get('knownGoodIps', {}),
