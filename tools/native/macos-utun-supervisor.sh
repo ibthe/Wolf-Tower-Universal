@@ -79,6 +79,11 @@ restore_dns() {
     case "$index" in ''|*[!0-9]*) continue ;; esac
     service="$(cat "$STATE/dns/service-$index" 2>/dev/null || true)"
     [ -n "$service" ] || continue
+    current="$(networksetup -getdnsservers "$service" 2>/dev/null || true)"
+    if ! printf '%s\\n' "$current" | grep -Fxq '198.18.0.2'; then
+      echo "[$(date)] DNS on $service was changed externally; leaving it untouched"
+      continue
+    fi
     value="$STATE/dns/value-$index"
     if [ ! -f "$value" ]; then failed=1; continue; fi
     if grep -q '^EMPTY$' "$value"; then
