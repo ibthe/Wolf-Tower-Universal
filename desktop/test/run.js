@@ -1306,6 +1306,70 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     h.stop();
   });
 
+  await test('DNS-переходник: узел после исчерпания путей не задерживает повторные запросы таймаутами', async () => {
+    const seen = [];
+    const fake = await fakeSilentUpstream(['203.0.113.77'], seen);
+    const front = new DohSocks({
+      upstreamPort: fake.address().port,
+      directFallback: false,
+      firstByteMs: 350,
+      hedgeMs: 100,
+      doh: async () => ({ ips: ['203.0.113.77'], ttl: 60 }),
+    });
+    await front.start();
+    const first = await viaFrontTls(front, 'silent.example');
+    assert.ok(first === 'closed' || first.startsWith('fail:'), first);
+    assert.ok(front.hostFailUntil.has('silent.example:443'), 'cooldown привязан к hostname и порту');
+    const t0 = Date.now();
+    const second = await viaFrontTls(front, 'silent.example');
+    assert.strictEqual(second, 'fail:4', second);
+    assert.ok(Date.now() - t0 < 300, 'повторный запрос должен завершиться без ожидания upstream timeout');
+    assert.strictEqual(front.counters.fastFail, 1);
+    front.resetState();
+    assert.strictEqual(front.hostFailUntil.size, 0, 'сброс состояния разрешает новую проверку');
+    await front.stop();
+    fake.close();
+  });
+
+  await test('DNS-переходник: TCP-узел без SOCKS-ответа не вызывает повторные полные таймауты', async () => {
+    const seen = [];
+    const fake = await fakeSocksUpstream(['203.0.113.78'], seen);
+    const front = new DohSocks({
+      upstreamPort: fake.address().port,
+      directFallback: false,
+      connectTimeoutMs: 350,
+      doh: async () => ({ ips: ['203.0.113.78'], ttl: 60 }),
+    });
+    await front.start();
+    const t0 = Date.now();
+    const first = await viaFrontTls(front, 'tcp-silent.example');
+    assert.strictEqual(first, 'fail:4', first);
+    assert.ok(Date.now() - t0 >= 250, 'первая попытка действительно ждёт таймаут SOCKS');
+    assert.ok(front.hostFailUntil.has('tcp-silent.example:443'));
+    const t1 = Date.now();
+    const second = await viaFrontTls(front, 'tcp-silent.example');
+    assert.strictEqual(second, 'fail:4', second);
+    assert.ok(Date.now() - t1 < 300, 'повторный запрос не ждёт TCP/SOCKS таймаут');
+    assert.strictEqual(front.counters.fastFail, 1);
+    front.resetState();
+    await front.stop();
+    fake.close();
+  });
+
+  await test('DNS-переходник: IP с реальным TCP-таймаутом уходит после быстрых и неизвестных адресов', () => {
+    dohHealth.resetMemory();
+    dohHealth.markSlow('203.0.113.90');
+    assert.deepStrictEqual(
+      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
+      ['203.0.113.91', '203.0.113.90']
+    );
+    dohHealth.resetMemory();
+    assert.deepStrictEqual(
+      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
+      ['203.0.113.90', '203.0.113.91']
+    );
+  });
+
   console.log(results.join('\n'));
   console.log(`\nПройдено проверок: ${passed}${process.exitCode ? ', ЕСТЬ ОШИБКИ' : ''}`);
   fs.rmSync(tmp, { recursive: true, force: true });

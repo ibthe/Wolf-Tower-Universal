@@ -276,11 +276,23 @@ const byHealth = (ips) => {
   return healthy.length ? healthy : ips;
 };
 
+const markSlow = (ip) => slowUntil.set(ip, Date.now() + SLOW_IP_MS);
+const isSlow = (ip) => (slowUntil.get(ip) || 0) > Date.now();
+function rankIps(ips) {
+  const now = Date.now();
+  return ips.map((ip, index) => ({ ip, index, rank: isBad(ip) || isSlow(ip) ? 2 : (pathGoodIp.get(ip)?.exp > now ? 0 : 1) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map((x) => x.ip);
+}
+
 // Пути к одному адресу: через ByeDPI сервиса, через основной ByeDPI, напрямую. Что сработало, запоминаем:
 // стратегия, которой не отвечает один узел, может отлично работать на другом, а у узла внутри сети провайдера
 // прямое соединение нередко единственное, что работает.
 const PATH_BAD_MS = 10 * 60 * 1000;
 const PATH_GOOD_MS = 30 * 60 * 1000;
+const HOST_RETRY_MS = 30 * 1000; // после исчерпания всех путей не ждём таймауты на каждом повторном запросе
+const SLOW_IP_MS = 2 * 60 * 1000; // TCP-узел с реальным таймаутом временно уходит в конец списка
+const slowUntil = new Map();
 const pathBad = new Map(); // "ip|путь" -> время, до которого путь считаем молчащим
 const pathGoodIp = new Map(); // ip -> { id, exp }
 const pathGoodGroup = new Map(); // группа хостов -> { id, exp }
@@ -316,6 +328,7 @@ function resetMemory() {
   pathBad.clear();
   pathGoodIp.clear();
   pathGoodGroup.clear();
+  slowUntil.clear();
   cache.clear();
   inflight.clear();
 }
@@ -348,7 +361,7 @@ async function candidateIps(host, doh) {
   }
   // Сначала адреса, с которых именно этот hostname уже отдавал данные; DNS может вернуть мёртвый edge.
   out = [...rememberedIps, ...out];
-  const list = [...new Set(out)];
+  const list = rankIps([...new Set(out)]);
   if (!list.length) throw new Error('нет адресов');
   return list.slice(0, 6);
 }
@@ -380,7 +393,8 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
         pending.delete(ip);
         lastErr = e;
         finished++;
-        if (done) return;
+        if (done) return; // не штрафуем попытки, отменённые после победы другого IP
+        markSlow(ip);
         if (started < ips.length) next();
         else if (finished >= ips.length) {
           done = true;
@@ -511,6 +525,7 @@ class DohSocks {
     this.onKnown = onKnown;
     this.knownTimer = null;
     this.recentHealthy = new Map(); // label -> [{ host, ip, at }], real hosts observed on successful traffic
+    this.hostFailUntil = new Map(); // host -> timestamp: all current attempts failed, retry once cooldown expires
     if (known && typeof known === 'object') {
       for (const [h, ips] of Object.entries(known)) {
         if (!Array.isArray(ips)) continue;
@@ -530,7 +545,7 @@ class DohSocks {
     this.ticks = 0;
     this.ticker = null;
     this.failed = new Map(); // домен -> время последнего сообщения об ошибке (чтобы не засорять журнал)
-    this.counters = { accepted: 0, silent: 0, hedgeWins: 0, killedIdle: 0, killedStalled: 0, directWins: 0 };
+    this.counters = { accepted: 0, silent: 0, hedgeWins: 0, killedIdle: 0, killedStalled: 0, directWins: 0, fastFail: 0 };
   }
 
   /** prevPorts: подпись -> порт, который нужно занять снова (перезапуск без смены адресов в PAC). */
@@ -579,6 +594,7 @@ class DohSocks {
     resetMemory();
     this.seen.clear();
     this.failed.clear();
+    this.hostFailUntil.clear();
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
   }
@@ -717,6 +733,17 @@ class DohSocks {
     }
     const port = (await readExact(client, 2)).readUInt16BE(0);
 
+    const hostKey = host.toLowerCase() + ':' + port;
+    const retryUntil = this.hostFailUntil.get(hostKey) || 0;
+    if (retryUntil > Date.now()) {
+      this.counters.fastFail++;
+      const waitSec = Math.max(1, Math.ceil((retryUntil - Date.now()) / 1000));
+      this.noteOnce(hostKey + '^', `Узел ${host}:${port} недавно не ответил ни по одному пути: быстрый отказ, новая проверка через ${waitSec} с`);
+      client.write(FAIL(4)); // узел недоступен; не заставляем браузер держать повторный запрос на таймаутах
+      return client.end();
+    }
+    if (retryUntil) this.hostFailUntil.delete(hostKey);
+
     let ips;
     try {
       ips = await candidateIps(host, this.doh);
@@ -757,6 +784,7 @@ class DohSocks {
     }
     if (!r) {
       this.noteFail(host, lastErr ? lastErr.message : 'нет путей', ips);
+      this.coolHost(hostKey, host, port, 'все пути подключения отказали');
       // Код 4 (узел недоступен), а не 5 (отказ): так браузер понимает, что не отвечает адрес назначения, а сам прокси
       // исправен, и не помечает прокси неработающим (иначе он на время уходит напрямую, а там сервис заблокирован).
       client.write(FAIL(4));
@@ -918,6 +946,7 @@ class DohSocks {
       if (healthConfirmed) return;
       healthConfirmed = true;
       markGood(cur.ip);
+      this.hostFailUntil.delete(host.toLowerCase() + ':' + port);
       this.learnGood(host, cur.ip);
       this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
@@ -938,6 +967,7 @@ class DohSocks {
       if (client.destroyed) return;
       if (!win) {
         this.counters.silent++;
+        this.coolHost(host.toLowerCase() + ':' + port, host, port, 'TLS не ответил ни по одному пути');
         rec.closer = 'прокси (нет ответа сервера)';
         this.noteSilent(host, cur.ip, false);
         return client.destroy();
@@ -977,6 +1007,15 @@ class DohSocks {
     };
     client.pipe(up);
     up.pipe(client);
+  }
+
+  coolHost(key, host, port, reason) {
+    this.hostFailUntil.set(key, Date.now() + HOST_RETRY_MS);
+    if (this.hostFailUntil.size > 500) {
+      for (const [h, until] of this.hostFailUntil) if (until <= Date.now()) this.hostFailUntil.delete(h);
+      while (this.hostFailUntil.size > 500) this.hostFailUntil.delete(this.hostFailUntil.keys().next().value);
+    }
+    this.noteOnce(key + '^', `Узел ${host}:${port}: ${reason}; повторная проверка через ${HOST_RETRY_MS / 1000} с`);
   }
 
   rememberHealthy(label, host, ip) {
@@ -1042,5 +1081,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood, markSlow, isSlow, slowUntil, rankIps },
 };
