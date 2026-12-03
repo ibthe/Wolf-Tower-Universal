@@ -413,7 +413,7 @@ class Engine extends EventEmitter {
     return front;
   }
 
-  /** Перезапуск ByeDPI и переходника на тех же портах, PAC и системные настройки не трогаются. */
+  /** Перезапуск ByeDPI за работающим SOCKS-переходником; живые локальные listeners не закрываются. */
   async softRestart(reason) {
     if (!this.spec || this.restarting || !this.running) return false;
     this.restarting = true;
@@ -492,7 +492,7 @@ class Engine extends EventEmitter {
     this.emit('changed');
   }
 
-  /** Что проверять сторожу: по узлу на каждый сервис со своей стратегией, через порт этого сервиса. */
+  /** Что проверять сторожу: основной адрес и отдельный media/CDN-маршрут каждого сервиса. */
   healthTargets() {
     if (!this.spec || !this.front) return [];
     const targets = [];
