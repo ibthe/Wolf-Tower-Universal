@@ -8,6 +8,7 @@ const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engine
 const i18n = require('./src/i18n');
 const { tr, trf } = i18n;
 const autoprobe = require('./src/autoprobe');
+const { dohStat, _test: dohTest } = require('./src/dohsocks');
 const { buildReport } = require('./src/diag');
 
 if (process.env.WT_USER_DATA) app.setPath('userData', process.env.WT_USER_DATA);
@@ -133,10 +134,16 @@ async function runProbe() {
   probe = { running: true, done: false, progress: tr('Подготовка…'), report: '', scores: {} };
   pushState();
   try {
+    // Автоподбор запускается только при выключенной защите: очищаем DNS/health-кэш, чтобы все стратегии
+    // проверялись на свежих DNS-ответах, а не наследовали адрес из предыдущего подбора.
+    dohTest.resetMemory();
+    Object.assign(dohStat, { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 });
     const candidates = ['none', ...config.strategies.filter((s) => supported(s))];
     const stats = {};
+    const diagnostics = {};
     const counts = await autoprobe.score({
       stats,
+      diagnostics,
       makeProcess: () => new ByeDpi(engine.bin),
       freePort,
       forName: (s) => [...BASE, ...forName(s)],
@@ -165,7 +172,11 @@ async function runProbe() {
         store.set('ranking_' + p.id, ranking);
         const top = ranking[0];
         if (!top) {
-          lines.push(trf('{0}: ничего не сработало (0/{1}). Возможна блокировка по IP или подмена DNS.', p.name, total));
+          const d = diagnostics[p.id] || {};
+          const stages = Object.entries(d.stages || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${v}`).join(', ') || 'нет данных';
+          const examples = (d.examples || []).slice(0, 4).map((x) => `${x.host} — ${x.stage}: ${x.why}`).join('; ');
+          lines.push(trf('{0}: ни одна стратегия не прошла проверку (0/{1}). Этапы отказа: {2}.', p.name, total, stages));
+          if (examples) lines.push('  Примеры: ' + examples);
         } else {
           store.set('strategy_' + p.id, top.strategy);
           scores[p.id] = `${top.ok}/${total}`;
@@ -183,6 +194,7 @@ async function runProbe() {
           );
         }
       }
+      lines.unshift(`DNS за время подбора: DoH успешно ${dohStat.ok}, ошибок ${dohStat.fail}, системный DNS ${dohStat.system}, старый кэш ${dohStat.stale}${dohStat.lastErr ? '; последняя ошибка DoH: ' + dohStat.lastErr : ''}`);
       probe = { running: false, done: true, progress: '', report: lines.join('\n'), scores };
     }
   } catch (e) {
