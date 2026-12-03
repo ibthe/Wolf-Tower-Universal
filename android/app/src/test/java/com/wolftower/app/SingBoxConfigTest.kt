@@ -19,6 +19,17 @@ class SingBoxConfigTest {
         assertEquals("udp-direct", rules.first { it.network == "udp" }.outbound)
     }
 
+    @Test fun youtubeVideoCdnHasDedicatedTcpRoute() {
+        val rules = buildSingBoxTransportRules(
+            "udp-direct",
+            emptyList(),
+            listOf(Triple("youtube", listOf("googlevideo.com", "c.youtube.com"), 18083)),
+        )
+        val video = rules.first { it.outbound == "tcp-proxy-youtube" }
+        assertEquals(listOf("googlevideo.com", "c.youtube.com"), video.domainSuffix)
+        assertEquals("tcp", video.network)
+    }
+
     @Test fun youtubeCdnQuicIsRejectedSoClientCanRetryOverTcp() {
         val rules = buildSingBoxTransportRules(
             "udp-direct",
