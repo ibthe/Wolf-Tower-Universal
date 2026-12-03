@@ -17,6 +17,7 @@ const { probeHost, measureHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
+const { buildMacUtunSingBoxConfig, buildHevConfig } = require('../src/macos-utun');
 const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
 const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine } = require('../src/native-engines');
 
@@ -38,6 +39,34 @@ const root = path.join(__dirname, '..', '..');
 const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
 (async () => {
+  await test('macOS utun config sends TCP through ByeDPI and UDP through physical uplink', () => {
+    const cfg = buildMacUtunSingBoxConfig({
+      inboundPort: 10808,
+      physicalIf: 'en0',
+      fallbackTag: 'whatsapp',
+      routes: [
+        { id: 'whatsapp', port: 18080, domains: ['whatsapp.net'] },
+        { id: 'youtube-video', port: 18081, domains: ['googlevideo.com', 'c.youtube.com'] },
+      ],
+    });
+    assert.strictEqual(cfg.inbounds[0].listen_port, 10808);
+    assert.strictEqual(cfg.outbounds.filter((x) => x.tag === 'byedpi-whatsapp').length, 1);
+    assert.strictEqual(cfg.outbounds.find((x) => x.tag === 'udp-direct').bind_interface, 'en0');
+    assert.strictEqual(cfg.route.rules[0].action, 'sniff');
+    assert.ok(cfg.route.rules.some((x) => x.domain_suffix?.includes('googlevideo.com') && x.network === 'udp' && x.port === 443 && x.action === 'reject'));
+    assert.ok(cfg.route.rules.some((x) => x.domain_suffix?.includes('googlevideo.com') && x.outbound === 'byedpi-youtube-video'));
+    assert.strictEqual(cfg.route.rules.at(-2).outbound, 'byedpi-whatsapp');
+    assert.strictEqual(cfg.route.rules.at(-1).outbound, 'udp-direct');
+  });
+
+  await test('macOS Hev config enables UDP relay and mapped DNS', () => {
+    const cfg = buildHevConfig({ socksPort: 10808 });
+    assert.ok(cfg.includes('  name: utun0'));
+    assert.ok(cfg.includes("  udp: 'udp'"));
+    assert.ok(cfg.includes('  network: 100.64.0.0'));
+    assert.ok(cfg.includes('  port: 10808'));
+  });
+
   await test('профили и стратегии загружаются, по умолчанию split+disorder', () => {
     assert.deepStrictEqual(config.profiles.map((p) => p.id), ['youtube', 'instagram', 'whatsapp']);
     assert.strictEqual(config.defaultStrategy, 'split+disorder');
