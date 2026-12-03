@@ -404,6 +404,8 @@ class Engine extends EventEmitter {
       routes: spec.extras.map((e) => ({ name: e.name, domains: e.domains, port: e.port, fallback: e.fallback })),
       listeners: this.listenerLabels(spec.sel),
       log: (m) => this.log(m),
+      known: this.store.get('knownGoodIps', {}),
+      onKnown: (ips) => this.store.set('knownGoodIps', ips),
     });
     await front.start(prevPorts);
     this.front = front;
@@ -465,14 +467,32 @@ class Engine extends EventEmitter {
   /** Что проверять сторожу: по узлу на каждый сервис со своей стратегией, через порт этого сервиса. */
   healthTargets() {
     if (!this.spec || !this.front) return [];
-    return this.spec.sel
-      .filter((s) => s.strategy !== 'none' && s.profile.probeHosts.length)
-      .map((s) => ({
-        id: s.profile.id,
-        name: s.profile.name,
-        host: s.profile.probeHosts[0],
-        port: this.front.ports[s.profile.id] || this.front.port,
-      }));
+    const targets = [];
+    for (const s of this.spec.sel) {
+      if (s.strategy === 'none' || !s.profile.probeHosts.length) continue;
+      const id = s.profile.id;
+      const basePort = this.front.ports[id] || this.front.port;
+      const baseHost = s.profile.probeHosts[0];
+      targets.push({ id: id + ':web:' + baseHost, name: s.profile.name + ' — основной', host: baseHost, port: basePort });
+
+      let mediaHost = '';
+      let mediaPort = basePort;
+      if (id === 'youtube') {
+        mediaPort = this.front.ports['youtube-video'] || basePort;
+        mediaHost = this.front.healthHosts('youtube-video').find((h) => h.endsWith('googlevideo.com') || h.endsWith('c.youtube.com')) ||
+          s.profile.probeHosts.find((h) => h.endsWith('googlevideo.com')) || '';
+      } else if (id === 'instagram') {
+        mediaHost = this.front.healthHosts('instagram').find((h) => h !== baseHost && (h.endsWith('cdninstagram.com') || h.endsWith('fbcdn.net'))) ||
+          s.profile.probeHosts.find((h) => h.startsWith('static.') && h.endsWith('cdninstagram.com')) || '';
+      } else if (id === 'whatsapp') {
+        mediaHost = this.front.healthHosts('whatsapp').find((h) => h !== baseHost && (h.endsWith('whatsapp.net') || h.endsWith('whatsapp.com'))) ||
+          s.profile.probeHosts.find((h) => h.endsWith('whatsapp.net')) || '';
+      }
+      if (mediaHost && mediaHost !== baseHost) {
+        targets.push({ id: id + ':media:' + mediaHost, name: s.profile.name + ' — CDN/медиа', host: mediaHost, port: mediaPort });
+      }
+    }
+    return targets;
   }
 
   /** Состояние для журнала в момент сбоя. */
