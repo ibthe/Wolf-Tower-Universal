@@ -8,7 +8,7 @@ const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engine
 const i18n = require('./src/i18n');
 const { tr, trf } = i18n;
 const autoprobe = require('./src/autoprobe');
-const { dohStat, _test: dohTest } = require('./src/dohsocks');
+const { dohStat, resetMemory } = require('./src/dohsocks');
 const { buildReport } = require('./src/diag');
 
 if (process.env.WT_USER_DATA) app.setPath('userData', process.env.WT_USER_DATA);
@@ -136,7 +136,7 @@ async function runProbe() {
   try {
     // Автоподбор запускается только при выключенной защите: очищаем DNS/health-кэш, чтобы все стратегии
     // проверялись на свежих DNS-ответах, а не наследовали адрес из предыдущего подбора.
-    dohTest.resetMemory();
+    resetMemory();
     Object.assign(dohStat, { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 });
     const candidates = ['none', ...config.strategies.filter((s) => supported(s))];
     const stats = {};
