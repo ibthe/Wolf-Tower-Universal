@@ -645,6 +645,14 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(await resolve4('127.0.0.1', doh), ['127.0.0.1']);
   });
 
+  await test('DoH: каждый IP-резолвер использует корректные TLS SNI и HTTP Host', () => {
+    const endpoints = dohHealth.DOH_ENDPOINTS;
+    assert.strictEqual(endpoints.length, 4);
+    assert(endpoints.every((x) => x.servername && x.authority));
+    assert(endpoints.filter((x) => x.authority === 'cloudflare-dns.com').length >= 2);
+    assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
+  });
+
   await test('DNS-переходник: домен определяется сам и уходит в ByeDPI уже адресом', async () => {
     // поддельный "ByeDPI": принимает SOCKS5 и запоминает, какой тип адреса ему прислали
     let seenAtyp = null;
