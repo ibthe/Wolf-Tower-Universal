@@ -114,7 +114,7 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 900) {
 }
 
 /**
- * IPv4-адреса домена: сначала DoH, при недоступности DoH системный DNS. Результат кэшируется.
+ * IPv4-адреса домена: только DoH; при недоступности используется проверенный stale-кэш, системный DNS запрещён.
  * @param {(name: string) => Promise<{ips: string[], ttl: number}>} [doh] подмена для тестов
  */
 async function resolve4(host, doh = dohResolve) {
