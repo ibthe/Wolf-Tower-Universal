@@ -12,57 +12,36 @@ class SingBoxConfigTest {
     @Test fun warpUdpRoutesDnsThroughWarpEndpoint() {
         assertEquals("udp-warp", SingBoxConfig.dnsDetourForUdp(udpViaWarp = true))
     }
-    @Test fun tcpUsesByeDpiWhileUdpUsesIndependentDirectOutbound() {
-        val cfg = SingBoxConfig.tcpUdpRouter(
-            inboundPort = 18080,
-            tcpProxyPort = 18081,
-            dnsChoice = "system",
-            udpViaWarp = false,
-            warpAccount = null,
-            quicBlockedDomains = emptyList(),
-        )
-        val rules = cfg.getJSONObject("route").getJSONArray("rules")
-        val tcp = (0 until rules.length()).map { rules.getJSONObject(it) }
-            .first { it.optString("network") == "tcp" }
-        val udp = (0 until rules.length()).map { rules.getJSONObject(it) }
-            .first { it.optString("network") == "udp" }
-        assertEquals("tcp-proxy", tcp.getString("outbound"))
-        assertEquals("udp-direct", udp.getString("outbound"))
+
+    @Test fun tcpUsesByeDpiAndUdpUsesIndependentDirectOutbound() {
+        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), emptyList())
+        assertEquals("tcp-proxy", rules.first { it.network == "tcp" }.outbound)
+        assertEquals("udp-direct", rules.first { it.network == "udp" }.outbound)
     }
 
     @Test fun youtubeCdnQuicIsRejectedSoClientCanRetryOverTcp() {
-        val cfg = SingBoxConfig.tcpUdpRouter(
-            inboundPort = 18080,
-            tcpProxyPort = 18081,
-            dnsChoice = "system",
-            udpViaWarp = false,
-            warpAccount = null,
-            quicBlockedDomains = listOf("googlevideo.com", "c.youtube.com"),
+        val rules = buildSingBoxTransportRules(
+            "udp-direct",
+            listOf("googlevideo.com", "c.youtube.com"),
+            emptyList(),
         )
-        val rules = cfg.getJSONObject("route").getJSONArray("rules")
-        val quic = (0 until rules.length()).map { rules.getJSONObject(it) }
-            .first { it.optString("network") == "udp" && it.optInt("port") == 443 }
-        assertEquals("reject", quic.getString("action"))
-        assertEquals("googlevideo.com", quic.getJSONArray("domain_suffix").getString(0))
+        val quic = rules.first { it.network == "udp" && it.port == 443 }
+        assertEquals("reject", quic.action)
+        assertEquals(listOf("googlevideo.com", "c.youtube.com"), quic.domainSuffix)
+        assertEquals("tcp-proxy", rules.first { it.network == "tcp" }.outbound)
     }
 
-    @Test fun knownWhatsappDomainHasDedicatedTcpRouteAndUnknownNoSniUsesFallback() {
-        val cfg = SingBoxConfig.tcpUdpRouter(
-            inboundPort = 18080,
-            tcpProxyPort = 18081,
-            dnsChoice = "system",
-            udpViaWarp = false,
-            warpAccount = null,
-            quicBlockedDomains = emptyList(),
-            serviceRoutes = listOf(Triple("whatsapp", listOf("whatsapp.net"), 18082)),
+    @Test fun whatsappKnownDomainsUseDedicatedRouteAndNoSniFallsBackToMainTcp() {
+        val rules = buildSingBoxTransportRules(
+            "udp-direct",
+            emptyList(),
+            listOf(Triple("whatsapp", listOf("whatsapp.net", "whatsapp.net"), 18082)),
         )
-        val rules = cfg.getJSONObject("route").getJSONArray("rules")
-        val known = (0 until rules.length()).map { rules.getJSONObject(it) }
-            .first { it.optString("outbound") == "tcp-proxy-whatsapp" }
-        assertEquals("whatsapp.net", known.getJSONArray("domain_suffix").getString(0))
-        val fallback = (0 until rules.length()).map { rules.getJSONObject(it) }
-            .first { it.optString("network") == "tcp" && it.optString("outbound") == "tcp-proxy" }
-        assertEquals("tcp-proxy", fallback.getString("outbound"))
+        val known = rules.first { it.outbound == "tcp-proxy-whatsapp" }
+        assertEquals(listOf("whatsapp.net"), known.domainSuffix)
+        // A connection with no recoverable hostname cannot match the domain rule.
+        // It therefore reaches the unconditional TCP fallback rather than being dropped.
+        val fallback = rules.first { it.network == "tcp" && it.domainSuffix.isEmpty() }
+        assertEquals("tcp-proxy", fallback.outbound)
     }
-
 }
