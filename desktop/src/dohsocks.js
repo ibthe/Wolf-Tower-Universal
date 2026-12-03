@@ -1,4 +1,3 @@
-const dns = require('dns');
 const https = require('https');
 const net = require('net');
 
@@ -139,15 +138,13 @@ async function resolve4(host, doh = dohResolve) {
       dohStat.lastErr = e && e.message ? e.message : String(e);
     }
     if (!res || !res.ips.length) {
-      // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
+      // Never silently fall back to the ISP/system resolver: that can return a filtered or poisoned edge.
       if (hit && Date.now() - hit.exp < STALE_MS) {
         dohStat.stale++;
         cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
         return hit.ips;
       }
-      dohStat.system++;
-      const list = await dns.promises.lookup(key, { family: 4, all: true });
-      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+      throw new Error('DoH недоступен; системный DNS отключён, чтобы не получать подменённые адреса');
     }
     const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
     cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
