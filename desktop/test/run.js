@@ -18,7 +18,7 @@ const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
 const autoprobeMod = require('../src/autoprobe');
 const { buildMacUtunSingBoxConfig, buildHevConfig } = require('../src/macos-utun');
-const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
+const { DohSocks, parseDohAnswer, resolve4, resolve6, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
 const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine } = require('../src/native-engines');
 
 let passed = 0;
@@ -39,6 +39,23 @@ const root = path.join(__dirname, '..', '..');
 const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
 (async () => {
+  await test('DoH parser and resolver support AAAA records for full IPv6 tunnel', async () => {
+    dohHealth.resetMemory();
+    const parsed = parseDohAnswer({
+      Status: 0,
+      Answer: [{ type: 28, data: '2001:db8::1234', TTL: 120 }],
+    }, 6);
+    assert.deepStrictEqual(parsed.ips, ['2001:db8::1234']);
+    const resolved = await resolve6(
+      'ipv6-test.example',
+      async () => ({ ips: ['2001:db8::1234'], ttl: 120 }),
+      async () => { throw new Error('system DNS must not be used'); },
+    );
+    assert.deepStrictEqual(resolved, ['2001:db8::1234']);
+    assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').length, 16);
+    dohHealth.resetMemory();
+  });
+
   await test('macOS utun config sends TCP through ByeDPI and UDP through physical uplink', () => {
     const cfg = buildMacUtunSingBoxConfig({
       inboundPort: 10808,
