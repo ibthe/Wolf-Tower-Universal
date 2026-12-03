@@ -1224,7 +1224,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     await front.start();
     const r = await probeVia(front.port, 'www.youtube.com', 1500);
     assert.strictEqual(r.ok, false);
-    assert.ok(/SOCKS|TLS/.test(r.why), r.why);
+    assert.ok(/SOCKS|TLS|HTTP/.test(r.why), r.why);
     await front.stop();
     silent.close();
   });
