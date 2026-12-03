@@ -197,7 +197,7 @@ class MacUtunSingBox {
 }
 
 class MacUtunController {
-  constructor({ resourcesDir, userDataPath, physicalIf, log = () => {}, onFailure = () => {} }) {
+  constructor({ resourcesDir, userDataPath, physicalIf, physicalGateway: gateway, log = () => {}, onFailure = () => {} }) {
     this.resourcesDir = resourcesDir;
     this.userDataPath = userDataPath;
     this.physicalIf = physicalIf;
