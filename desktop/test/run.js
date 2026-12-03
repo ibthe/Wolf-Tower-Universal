@@ -1319,6 +1319,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     await front.start();
     const first = await viaFrontTls(front, 'silent.example');
     assert.ok(first === 'closed' || first.startsWith('fail:'), first);
+    assert.ok(front.hostFailUntil.has('silent.example:443'), 'cooldown привязан к hostname и порту');
     const t0 = Date.now();
     const second = await viaFrontTls(front, 'silent.example');
     assert.strictEqual(second, 'fail:4', second);
