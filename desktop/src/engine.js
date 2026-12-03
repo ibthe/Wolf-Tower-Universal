@@ -540,6 +540,11 @@ class Engine extends EventEmitter {
       out.push(`DoH: успешно ${d.ok}, ошибок ${d.fail}${d.lastErr ? ' (' + d.lastErr + ')' : ''}, последний успех ${ago(d.lastOk)}, из кэша про запас ${d.stale}, системный DNS ${d.system}`);
     }
     out.push(`PAC запрошен ${this.pac.fetches} раз, последний ${this.pac.lastFetch ? Math.round((Date.now() - this.pac.lastFetch) / 1000) + ' с назад' : 'никогда'}`);
+    const healthEntries = Object.entries(this.health.results || {});
+    if (healthEntries.length) {
+      const summary = healthEntries.map(([id, r]) => `${id}: ${r.ok ? 'HTTP ' + (r.statusCode || '?') + ' (' + r.ms + ' мс)' : (r.why || 'нет ответа')}`).join('; ');
+      out.push('HTTP-проверки маршрутов: ' + summary);
+    }
     out.push(`Максимальная задержка цикла событий: ${this.health.maxLag} мс`);
     sysproxy.quickCheck(this.pac.url).then((r) => this.log('  Системный прокси: ' + (r.ok ? 'наш PAC активен' : 'ИЗМЕНЁН: ' + r.detail) + (r.manual && r.manual.length ? '; заданы ручные прокси: ' + r.manual.join(', ') : '')));
     return out;
