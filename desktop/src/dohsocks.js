@@ -308,17 +308,12 @@ function orderPaths(paths, group, ip) {
   return [...paths].sort((a, b) => score(a) - score(b));
 }
 
-function resetMemory({ preserveLearned = false } = {}) {
+function resetMemory() {
   badUntil.clear();
   familyGood.clear();
   pathBad.clear();
   pathGoodIp.clear();
   pathGoodGroup.clear();
-  if (!preserveLearned) {
-    slowUntil.clear();
-    hostGood.clear();
-    lastProbe.clear();
-  }
   cache.clear();
   inflight.clear();
 }
@@ -555,9 +550,7 @@ class DohSocks {
 
   /** Сброс накопленного состояния (запомненные "плохие" адреса и пути, кэш DNS) и закрытие всех соединений. */
   resetState() {
-    // При runtime-восстановлении сохраняем ранее подтверждённые IP и историю редких проб; полный сброс
-    // этих подсказок нужен только перед новым автоподбором.
-    resetMemory({ preserveLearned: true });
+    resetMemory();
     this.seen.clear();
     this.failed.clear();
     for (const s of this.sockets) s.destroy();
@@ -983,5 +976,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, slowUntil, hostGood, lastProbe, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };
