@@ -293,6 +293,7 @@ class MacUtunController {
     const until = Date.now() + 15000;
     while (Date.now() < until) {
       if (this.state() === 'STOPPED' || this.state() === 'FAILED') break;
+      if (!this.supervisorAlive()) break;
       await sleep(200);
     }
     this.active = false;
