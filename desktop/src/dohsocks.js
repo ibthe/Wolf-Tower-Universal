@@ -10,10 +10,12 @@ const net = require('net');
  * Подбор группы стратегии в ByeDPI идёт по SNI, поэтому от адреса вместо имени ничего не меняется.
  */
 
-// JSON-API DoH: у обоих серверов в сертификате есть IP-адрес, поэтому подключение идёт по IP.
+// JSON-API DoH: TCP подключается к известному IP, но TLS проверяет сертификат по DNS-имени через SNI/Host.
 const DOH_ENDPOINTS = [
-  { host: '1.1.1.1', path: '/dns-query' },
-  { host: '8.8.8.8', path: '/resolve' },
+  { host: '1.1.1.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
+  { host: '1.0.0.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
+  { host: '8.8.8.8', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
+  { host: '8.8.4.4', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
@@ -22,6 +24,7 @@ const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
 const cache = new Map(); // host -> { ips, exp }
+const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
 const MIN_TTL = 60;
 const MAX_TTL = 600;
 
@@ -39,10 +42,11 @@ function dohQuery(ep, name, timeoutMs) {
   return new Promise((resolve, reject) => {
     const opts = {
       host: ep.host,
+      servername: ep.servername,
       port: ep.port || 443,
       path: `${ep.path}?name=${encodeURIComponent(name)}&type=A`,
       method: 'GET',
-      headers: { Accept: 'application/dns-json' },
+      headers: { Accept: 'application/dns-json', Host: ep.authority },
       agent,
       timeout: timeoutMs,
     };
@@ -113,31 +117,41 @@ async function resolve4(host, doh = dohResolve) {
   const key = host.toLowerCase();
   const hit = cache.get(key);
   if (hit && hit.exp > Date.now()) return hit.ips;
-  let res = null;
-  try {
-    res = await doh(key);
-    dohStat.ok++;
-    dohStat.lastOk = Date.now();
-  } catch (e) {
-    /* DoH недоступен */
-    dohStat.fail++;
-    dohStat.lastFail = Date.now();
-    dohStat.lastErr = e && e.message ? e.message : String(e);
-  }
-  if (!res || !res.ips.length) {
-    // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
-    if (hit && Date.now() - hit.exp < STALE_MS) {
-      dohStat.stale++;
-      cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
-      return hit.ips;
+  if (inflight.has(key)) return inflight.get(key);
+
+  const pending = (async () => {
+    let res = null;
+    try {
+      res = await doh(key);
+      dohStat.ok++;
+      dohStat.lastOk = Date.now();
+    } catch (e) {
+      /* DoH недоступен */
+      dohStat.fail++;
+      dohStat.lastFail = Date.now();
+      dohStat.lastErr = e && e.message ? e.message : String(e);
     }
-    dohStat.system++;
-    const list = await dns.promises.lookup(key, { family: 4, all: true });
-    res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    if (!res || !res.ips.length) {
+      // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
+      if (hit && Date.now() - hit.exp < STALE_MS) {
+        dohStat.stale++;
+        cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
+        return hit.ips;
+      }
+      dohStat.system++;
+      const list = await dns.promises.lookup(key, { family: 4, all: true });
+      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    }
+    const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
+    cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
+    return res.ips;
+  })();
+  inflight.set(key, pending);
+  try {
+    return await pending;
+  } finally {
+    if (inflight.get(key) === pending) inflight.delete(key);
   }
-  const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
-  cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
-  return res.ips;
 }
 
 /** Читает из сокета ровно n байт (остаток остаётся в сокете). */
@@ -301,6 +315,7 @@ function resetMemory() {
   pathGoodIp.clear();
   pathGoodGroup.clear();
   cache.clear();
+  inflight.clear();
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
@@ -960,5 +975,6 @@ module.exports = {
   raceConnect,
   candidateIps,
   dohStat,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory },
+  resetMemory,
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };

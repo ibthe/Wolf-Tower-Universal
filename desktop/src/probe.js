@@ -103,41 +103,45 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
     let total = 0;
     let header = '';
     let headerDone = false;
-    let statusOk = false;
+    let statusCode = 0;
     let contentLength = null;
     let chunked = false;
     let finished = false;
     let budgetTimer = null;
-    const done = (value) => {
+    const done = (ok, why = '') => {
       if (finished) return;
       finished = true;
       clearTimeout(budgetTimer);
       sock.removeAllListeners();
       sock.on('error', () => {});
-      resolve(value);
+      resolve({ ok, bytes: total, statusCode, why });
     };
     const complete = () => {
-      if (!headerDone || !statusOk) return false;
+      if (!headerDone || statusCode < 200 || statusCode >= 400) return false;
+      if (statusCode === 204 || statusCode === 304) return true;
       if (chunked) return total >= minBytes;
-      if (contentLength !== null) {
-        if (total < contentLength) return false;
-        return total >= minBytes || total === contentLength;
-      }
+      if (contentLength !== null) return total >= minBytes || total === contentLength;
       return total >= minBytes;
+    };
+    const failIncomplete = () => {
+      if (!headerDone) return done(false, 'сервер закрыл соединение до HTTP-заголовков');
+      if (statusCode < 200 || statusCode >= 400) return done(false, 'HTTP ' + (statusCode || 'неизвестный статус'));
+      if (chunked && total < minBytes) return done(false, 'HTTP: получено ' + total + ' Б, требуется ' + minBytes + ' Б');
+      if (contentLength !== null && total !== contentLength) return done(false, 'HTTP: неполное тело ' + total + '/' + contentLength + ' Б');
+      return done(true);
     };
     const onData = (d) => {
       if (!headerDone) {
         header += d.toString('latin1');
         const split = header.indexOf('\r\n\r\n');
         if (split < 0) {
-          if (header.length > 32768) done(false);
+          if (header.length > 32768) done(false, 'HTTP: заголовки превышают 32 КБ');
           return;
         }
         const rawHeaders = header.slice(0, split);
         const lines = rawHeaders.split('\r\n');
         const match = /^HTTP\/\d(?:\.\d)?\s+(\d{3})(?:\s|$)/i.exec(lines[0] || '');
-        const code = match ? Number(match[1]) : 0;
-        statusOk = code >= 200 && code < 400;
+        statusCode = match ? Number(match[1]) : 0;
         const headers = {};
         for (const line of lines.slice(1)) {
           const at = line.indexOf(':');
@@ -145,34 +149,24 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
         }
         const length = headers['content-length'];
         if (length !== undefined && /^\d+$/.test(length)) contentLength = Number(length);
-        chunked = /\.chunked\./i.test(headers['transfer-encoding'] || '');
+        chunked = /chunked/i.test(headers['transfer-encoding'] || '');
         const bodyInFirstChunk = header.slice(split + 4);
         total += Buffer.byteLength(bodyInFirstChunk, 'latin1');
         header = '';
         headerDone = true;
-        if (!statusOk) return done(false);
+        if (statusCode < 200 || statusCode >= 400) return done(false, 'HTTP ' + (statusCode || 'не удалось разобрать статус'));
       } else {
         total += d.length;
       }
       if (complete()) done(true);
     };
-    if (budgetMs > 0) budgetTimer = setTimeout(() => done(false), budgetMs);
+    if (budgetMs > 0) budgetTimer = setTimeout(() => done(false, 'превышен бюджет HTTP-пробы ' + budgetMs + ' мс'), budgetMs);
     sock.setTimeout(timeoutMs);
-    sock.on('timeout', () => done(false));
-    sock.on('error', () => done(false));
+    sock.on('timeout', () => done(false, 'тайм-аут ожидания HTTP-ответа'));
+    sock.on('error', (e) => done(false, 'ошибка HTTP-сокета: ' + (e.code || e.message)));
     sock.on('data', onData);
-    sock.on('end', () => {
-      if (!headerDone || !statusOk) return done(false);
-      if (chunked) return done(total >= minBytes);
-      if (contentLength !== null) return done(total === contentLength && (total >= minBytes || total === contentLength));
-      return done(true);
-    });
-    sock.on('close', () => {
-      if (!headerDone || !statusOk) return done(false);
-      if (chunked) return done(total >= minBytes);
-      if (contentLength !== null) return done(total === contentLength);
-      return done(true);
-    });
+    sock.on('end', failIncomplete);
+    sock.on('close', failIncomplete);
   });
 }
 
@@ -184,9 +178,11 @@ function readResponse(sock, timeoutMs, minBytes = MIN_BYTES, budgetMs = 0) {
 async function measureHost(host, proxyPort, timeoutMs = 5000, tlsOptions = {}) {
   let raw = null;
   let secure = null;
+  let stage = 'SOCKS';
   const t0 = Date.now();
   try {
     raw = await socks5Connect(proxyPort, host, tlsOptions.destPort || 443, timeoutMs);
+    stage = 'TLS';
     secure = tls.connect({ socket: raw, servername: host, ...tlsOptions.tls });
     await withTimeout(
       new Promise((resolve, reject) => {
@@ -196,29 +192,35 @@ async function measureHost(host, proxyPort, timeoutMs = 5000, tlsOptions = {}) {
       timeoutMs
     );
     const latencyMs = Date.now() - t0;
-    let bytes = 0;
-    secure.on('data', (d) => (bytes += d.length));
+    stage = 'HTTP';
+    let wireBytes = 0;
+    secure.on('data', (d) => (wireBytes += d.length));
     const t1 = Date.now();
     secure.write(
       `GET / HTTP/1.1\r\nHost: ${host}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\n` +
         'Accept-Encoding: identity\r\nConnection: close\r\n\r\n'
     );
-    const ok = await readResponse(secure, timeoutMs, tlsOptions.minBytes || MIN_BYTES, tlsOptions.budgetMs || 0);
+    const response = await readResponse(secure, timeoutMs, tlsOptions.minBytes || MIN_BYTES, tlsOptions.budgetMs || 0);
     const readMs = Math.max(1, Date.now() - t1);
-    return { ok, latencyMs, kbps: ok ? Math.round((bytes * 1000) / readMs / 1024) : 0 };
-  } catch (_) {
-    return { ok: false, latencyMs: 0, kbps: 0 };
+    return {
+      ...response,
+      stage: response.ok ? 'complete' : 'HTTP',
+      latencyMs,
+      kbps: response.ok ? Math.round((wireBytes * 1000) / readMs / 1024) : 0,
+      wireBytes,
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      stage,
+      why: stage + ': ' + (e && (e.code || e.message) ? (e.code || e.message) : String(e)),
+      latencyMs: Math.max(0, Date.now() - t0),
+      kbps: 0,
+      bytes: 0,
+    };
   } finally {
-    try {
-      if (secure) secure.destroy();
-    } catch (_) {
-      /* ignore */
-    }
-    try {
-      if (raw) raw.destroy();
-    } catch (_) {
-      /* ignore */
-    }
+    try { if (secure) secure.destroy(); } catch (_) {}
+    try { if (raw) raw.destroy(); } catch (_) {}
   }
 }
 
@@ -227,4 +229,4 @@ async function probeHost(host, proxyPort, timeoutMs = 5000, tlsOptions = {}) {
   return (await measureHost(host, proxyPort, timeoutMs, tlsOptions)).ok;
 }
 
-module.exports = { probeHost, measureHost, socks5Connect, MIN_BYTES };
+module.exports = { probeHost, measureHost, socks5Connect, readResponse, MIN_BYTES };

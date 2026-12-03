@@ -18,12 +18,13 @@ async function runWithLimit(tasks, limit) {
  * Проверка идёт через тот же DNS-переходник, что и рабочий режим: иначе системный DNS отдаёт закрытые провайдером
  * адреса (так у Instagram), и ни одна стратегия не проходит, хотя в рабочем режиме страница бы открылась.
  */
-async function score({ makeProcess, freePort, forName, profiles, candidates, isCancelled, onProgress, batch = 4, makeFront, stats = {} }) {
+async function score({ makeProcess, freePort, forName, profiles, candidates, isCancelled, onProgress, batch = 4, makeFront, stats = {}, diagnostics = {}, measure = measureHost }) {
   const newFront = makeFront || ((upstreamPort) => new DohSocks({ upstreamPort, staggerMs: 1000 }));
   const counts = {};
   for (const p of profiles) {
     counts[p.id] = {};
     stats[p.id] = {}; // стратегия -> { ok, latencySum, kbpsSum }: по ним среди рабочих путей выбирается самый быстрый
+    diagnostics[p.id] = { tested: 0, failed: 0, stages: {}, examples: [], byStrategy: {} };
   }
 
   for (let i = 0; i < candidates.length; i += batch) {
@@ -47,7 +48,21 @@ async function score({ makeProcess, freePort, forName, profiles, candidates, isC
         for (const profile of profiles) {
           for (const host of profile.probeHosts) {
             tasks.push(async () => {
-              const r = await measureHost(host, port, 5000, { minBytes: profile.probeMinBytes, budgetMs: profile.probeBudgetMs });
+              const r = await measure(host, port, 5000, { minBytes: profile.probeMinBytes, budgetMs: profile.probeBudgetMs });
+              const d = diagnostics[profile.id];
+              const by = (d.byStrategy[strategy] = d.byStrategy[strategy] || { tested: 0, failed: 0, stages: {} });
+              d.tested++;
+              by.tested++;
+              if (!r.ok) {
+                d.failed++;
+                by.failed++;
+                const stage = r.stage || 'неизвестный этап';
+                d.stages[stage] = (d.stages[stage] || 0) + 1;
+                by.stages[stage] = (by.stages[stage] || 0) + 1;
+                if (d.examples.length < 8 && !d.examples.some((x) => x.host === host)) {
+                  d.examples.push({ host, stage, why: r.why || 'причина не определена', strategy });
+                }
+              }
               if (r.ok) {
                 counts[profile.id][strategy] = (counts[profile.id][strategy] || 0) + 1;
                 const st = (stats[profile.id][strategy] = stats[profile.id][strategy] || { ok: 0, latencySum: 0, kbpsSum: 0 });
