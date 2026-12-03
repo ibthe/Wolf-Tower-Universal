@@ -392,9 +392,9 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
       const fail = (e) => {
         pending.delete(ip);
         lastErr = e;
-        markSlow(ip);
         finished++;
-        if (done) return;
+        if (done) return; // не штрафуем попытки, отменённые после победы другого IP
+        markSlow(ip);
         if (started < ips.length) next();
         else if (finished >= ips.length) {
           done = true;
