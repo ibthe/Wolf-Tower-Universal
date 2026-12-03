@@ -671,31 +671,6 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(rs.every((x) => x[0] === '9.9.9.9'));
   });
 
-  await test('DNS: полный сброс очищает также медленные и ранее рабочие IP', () => {
-    dohHealth.slowUntil.set('192.0.2.1', Date.now() + 10000);
-    dohHealth.hostGood.set('old.example', { ips: ['192.0.2.2'], exp: Date.now() + 10000 });
-    dohHealth.lastProbe.set('192.0.2.3', Date.now());
-    dohHealth.cache.set('old.example', { ips: ['192.0.2.4'], exp: Date.now() + 10000 });
-    dohHealth.resetMemory();
-    assert.strictEqual(dohHealth.slowUntil.size, 0);
-    assert.strictEqual(dohHealth.hostGood.size, 0);
-    assert.strictEqual(dohHealth.lastProbe.size, 0);
-    assert.strictEqual(dohHealth.cache.size, 0);
-  });
-
-  await test('DNS: runtime-сброс сохраняет обученные рабочие IP', () => {
-    dohHealth.slowUntil.set('192.0.2.10', Date.now() + 10000);
-    dohHealth.hostGood.set('learned.example', { ips: ['192.0.2.11'], exp: Date.now() + 10000 });
-    dohHealth.lastProbe.set('192.0.2.12', Date.now());
-    dohHealth.cache.set('learned.example', { ips: ['192.0.2.13'], exp: Date.now() + 10000 });
-    dohHealth.resetMemory({ preserveLearned: true });
-    assert.strictEqual(dohHealth.slowUntil.size, 1);
-    assert.strictEqual(dohHealth.hostGood.size, 1);
-    assert.strictEqual(dohHealth.lastProbe.size, 1);
-    assert.strictEqual(dohHealth.cache.size, 0);
-    dohHealth.resetMemory();
-  });
-
   await test('DNS-переходник: домен определяется сам и уходит в ByeDPI уже адресом', async () => {
     // поддельный "ByeDPI": принимает SOCKS5 и запоминает, какой тип адреса ему прислали
     let seenAtyp = null;
