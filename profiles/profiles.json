@@ -1,6 +1,17 @@
 {
   "version": 7,
   "strategies": [
+    "chain-tlsrec",
+    "chain-oob",
+    "chain-mix2",
+    "chain-mix",
+    "chain-dis",
+    "chain",
+    "chain+udp",
+    "chain-fine",
+    "oob-rec-split",
+    "chain-fake-sni",
+    "chain-fake",
     "split+disorder",
     "disorder",
     "split",
@@ -10,14 +21,6 @@
     "oob",
     "disoob",
     "oob+tlsrec",
-    "chain",
-    "chain-oob",
-    "chain-mix",
-    "chain-mix2",
-    "chain-dis",
-    "chain-tlsrec",
-    "chain-fine",
-    "oob-rec-split",
     "fake+disorder",
     "fake6+disorder",
     "fake4+disorder",
@@ -26,15 +29,12 @@
     "fake+split",
     "fake+oob",
     "fake+tlsrec",
-    "chain-fake",
     "fake-sni+disorder",
     "fake-rand+disorder",
     "fake-md5+disorder",
-    "chain-fake-sni",
     "oob-sack",
     "disorder0",
     "split0",
-    "chain+udp",
     "disorder0+udp",
     "split+udp",
     "disorder+udp"
@@ -123,5 +123,6 @@
       "block_quic": false,
       "match_all": true
     }
-  ]
+  ],
+  "default_strategy": "split+disorder"
 }
