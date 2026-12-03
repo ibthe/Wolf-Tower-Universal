@@ -62,6 +62,9 @@ function snapshot() {
       { id: 'byedpi', label: 'ByeDPI' },
       ...(hasWinwsSupport(resourcesDir) ? [{ id: 'zapret-winws', label: tr('zapret winws: split') },
         { id: 'zapret-winws-disorder', label: tr('zapret winws: disorder') }] : []),
+      ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'hev-socks5-tunnel')) && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'macos-utun-supervisor.sh')) ? [
+        { id: 'macos-utun', label: 'macOS: полный utun (экспериментальный)' },
+      ] : []),
       ...(process.platform === 'darwin' && fs.existsSync(path.join(resourcesDir, 'bin', 'darwin', 'tpws')) ? [
         { id: 'tpws', label: tr('zapret tpws: split') },
         { id: 'tpws-disorder', label: tr('zapret tpws: split + disorder') },
@@ -243,7 +246,7 @@ app.whenReady().then(async () => {
   i18n.load([path.join(resourcesDir, 'translations.json'), path.join(__dirname, '..', 'i18n', 'translations.json')]);
   i18n.setLang(store.get('lang', i18n.fromLocale(app.getLocale())));
   config = loadConfig([path.join(resourcesDir, 'profiles.json'), path.join(__dirname, '..', 'profiles', 'profiles.json')]);
-  engine = new Engine({ resourcesDir, store, config });
+  engine = new Engine({ resourcesDir, store, config, userDataPath: app.getPath('userData') });
   engine.on('log', appendLog);
   engine.on('changed', pushState);
 
