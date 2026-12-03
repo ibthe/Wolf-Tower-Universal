@@ -63,6 +63,29 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     dohHealth.resetMemory();
   });
 
+  await test('WhatsApp получает расширенный отдельный пул IP, не затрагивая Instagram family', async () => {
+    dohHealth.resetMemory();
+    const records = {
+      'web.whatsapp.com': ['157.240.205.60', '157.240.205.61', '157.240.205.62'],
+      'www.whatsapp.com': ['157.240.205.63', '157.240.205.64'],
+      'static.whatsapp.net': ['157.240.205.65'],
+      'www.facebook.com': ['157.240.205.66', '157.240.205.67'],
+      'graph.facebook.com': ['157.240.205.68'],
+      'static.xx.fbcdn.net': ['157.240.205.69'],
+      'connect.facebook.net': ['157.240.205.70'],
+    };
+    const fakeDoh = async (host) => {
+      const ips = records[host];
+      if (!ips) throw new Error('no fixture for ' + host);
+      return { ips, ttl: 60 };
+    };
+    const ips = await candidateIps('web.whatsapp.com', fakeDoh, async () => { throw new Error('system DNS must not be used'); });
+    assert(ips.length > 6, 'WhatsApp pool must exceed the old six-address ceiling');
+    assert(ips.includes('157.240.205.66'), 'WhatsApp may use the additional Meta edge IP pool');
+    assert(ips.includes('157.240.205.70'), 'all WhatsApp-specific discovery sources should be considered');
+    dohHealth.resetMemory();
+  });
+
   await test('macOS utun config sends TCP through ByeDPI and UDP through physical uplink', () => {
     const cfg = buildMacUtunSingBoxConfig({
       inboundPort: 10808,
@@ -288,8 +311,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(routes, [
       { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
       { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder+udp' },
-      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder+udp' },
-      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder+udp' },
+      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder+udp', maxAttempts: 8 },
+      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder+udp', maxAttempts: 8 },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
