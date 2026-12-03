@@ -18,6 +18,17 @@ function physicalInterface() {
   return match[1];
 }
 
+function physicalRoute() {
+  const out = execFileSync('netstat', ['-rn', '-f', 'inet'], { encoding: 'utf8', timeout: 5000 });
+  for (const line of out.split(/\\r?\\n/)) {
+    const columns = line.trim().split(/\\s+/);
+    if (columns[0] === 'default' && columns.length >= 4 && !String(columns[3]).startsWith('utun')) {
+      return { gateway: columns[1], interface: columns[3] };
+    }
+  }
+  throw new Error('Не удалось определить текущий физический default route');
+}
+
 function physicalGateway() {
   const out = execFileSync('route', ['-n', 'get', '-inet', 'default'], { encoding: 'utf8', timeout: 5000 });
   const match = out.match(/^\s*gateway:\s*(\S+)/m);
@@ -270,6 +281,17 @@ class MacUtunController {
         } else if (!physicalInterfaceActive(this.physicalIf)) {
           this.active = false;
           this.onFailure('физический интерфейс ' + this.physicalIf + ' отключился; восстанавливаю системные маршруты');
+        } else {
+          try {
+            const uplink = physicalRoute();
+            if (uplink.interface !== this.physicalIf || uplink.gateway !== this.physicalGateway) {
+              this.active = false;
+              this.onFailure('изменился физический шлюз или интерфейс; безопасно восстанавливаю маршруты');
+            }
+          } catch (e) {
+            this.active = false;
+            this.onFailure('не удалось проверить физический маршрут: ' + e.message);
+          }
         }
       }
     }, 2000);
@@ -332,6 +354,7 @@ class MacUtunController {
 module.exports = {
   physicalInterface,
   physicalGateway,
+  physicalRoute,
   physicalInterfaceActive,
   physicalIPv4,
   buildMacUtunSingBoxConfig,
