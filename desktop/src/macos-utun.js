@@ -208,8 +208,8 @@ class MacUtunController {
     try {
       const pid = Number(fs.readFileSync(path.join(this.stateDir, 'supervisor.pid'), 'utf8').trim());
       if (!Number.isInteger(pid) || pid < 2) return false;
-      execFileSync('ps', ['-p', String(pid), '-o', 'pid='], { stdio: 'ignore', timeout: 3000 });
-      return true;
+      const command = execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', timeout: 3000 });
+      return command.includes('macos-utun-supervisor.sh') && command.includes('supervise');
     } catch (_) {
       return false;
     }
