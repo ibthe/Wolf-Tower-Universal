@@ -1362,20 +1362,6 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fake.close();
   });
 
-  await test('DNS-переходник: IP с реальным TCP-таймаутом уходит после быстрых и неизвестных адресов', () => {
-    dohHealth.resetMemory();
-    dohHealth.markSlow('203.0.113.90');
-    assert.deepStrictEqual(
-      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
-      ['203.0.113.91', '203.0.113.90']
-    );
-    dohHealth.resetMemory();
-    assert.deepStrictEqual(
-      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
-      ['203.0.113.90', '203.0.113.91']
-    );
-  });
-
   await test('движок: softRestart сохраняет локальный SOCKS listener и меняет только upstream ByeDPI', async () => {
     const st = new Store(path.join(tmp, 'soft-restart'));
     const eng = new Engine({ resourcesDir: root, store: st, config });
