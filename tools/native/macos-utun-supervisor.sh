@@ -1,7 +1,9 @@
 #!/bin/bash
 set -u
+FAILURE=0
 
 fail() {
+  FAILURE=1
   printf 'FAILED %s\n' "$1" > "$STATE/state"
   exit 1
 }
@@ -47,7 +49,7 @@ cleanup() {
     done < "$PIDS"
   fi
   rm -f "$STATE/supervisor.pid"
-  printf 'STOPPED\n' > "$STATE/state"
+  if [ "$FAILURE" -eq 0 ]; then printf 'STOPPED\n' > "$STATE/state"; fi
 }
 
 if [ "\${1:-}" = "start" ]; then
@@ -114,6 +116,7 @@ ready=0
 i=0
 while [ "$i" -lt 100 ]; do
   if ! kill -0 "$HEV_PID" 2>/dev/null; then
+    FAILURE=1
     printf 'FAILED Hev process exited before utun became ready\n' > "$STATE/state"
     exit 1
   fi
@@ -122,6 +125,7 @@ while [ "$i" -lt 100 ]; do
   i=$((i + 1))
 done
 if [ "$ready" -ne 1 ]; then
+  FAILURE=1
   printf 'FAILED utun1 did not appear\n' > "$STATE/state"
   exit 1
 fi
