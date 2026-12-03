@@ -80,7 +80,7 @@ restore_dns() {
     service="$(cat "$STATE/dns/service-$index" 2>/dev/null || true)"
     [ -n "$service" ] || continue
     current="$(networksetup -getdnsservers "$service" 2>/dev/null || true)"
-    if ! printf '%s\\n' "$current" | grep -Fxq '198.18.0.2'; then
+    if ! printf '%s\n' "$current" | grep -Fxq '198.18.0.2'; then
       echo "[$(date)] DNS on $service was changed externally; leaving it untouched"
       continue
     fi
