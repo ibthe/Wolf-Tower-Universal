@@ -219,6 +219,33 @@ function readExact(sock, n) {
   });
 }
 
+function ipv6ToBuffer(address) {
+  let value = String(address).split('%')[0].toLowerCase();
+  if (net.isIP(value) !== 6) throw new Error('Некорректный IPv6-адрес: ' + address);
+  if (value.includes('.')) {
+    const at = value.lastIndexOf(':');
+    const octets = value.slice(at + 1).split('.').map(Number);
+    if (octets.length !== 4 || octets.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) {
+      throw new Error('Некорректный IPv4 suffix в IPv6-адресе');
+    }
+    value = value.slice(0, at) + ':' + ((octets[0] << 8) | octets[1]).toString(16) + ':' + ((octets[2] << 8) | octets[3]).toString(16);
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) throw new Error('Некорректное сжатие IPv6');
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const zeros = 8 - left.length - right.length;
+  if ((halves.length === 1 && zeros !== 0) || zeros < 0) throw new Error('Некорректное количество IPv6-групп');
+  const groups = [...left, ...Array(zeros).fill('0'), ...right];
+  if (groups.length !== 8) throw new Error('Некорректное количество IPv6-групп');
+  const out = Buffer.alloc(16);
+  groups.forEach((group, i) => {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) throw new Error('Некорректная IPv6-группа');
+    out.writeUInt16BE(parseInt(group, 16), i * 2);
+  });
+  return out;
+}
+
 /** Подключается к ByeDPI по SOCKS5 и просит соединение с IPv4:портом. Возвращает сокет и ответ ByeDPI. */
 async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, track = () => {}) {
   const up = net.connect({ host: '127.0.0.1', port: upstreamPort });
@@ -233,14 +260,31 @@ async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, trac
   up.write(Buffer.from([5, 1, 0]));
   const hello = await readExact(up, 2);
   if (hello[0] !== 5 || hello[1] !== 0) throw new Error('ByeDPI отказал в SOCKS5');
-  const req = Buffer.alloc(10);
-  req.set([5, 1, 0, 1], 0);
-  ip.split('.').forEach((o, i) => (req[4 + i] = Number(o)));
-  req.writeUInt16BE(port, 8);
+  const address = String(ip).split('%')[0];
+  const family = net.isIP(address);
+  let req;
+  if (family === 4) {
+    req = Buffer.alloc(10);
+    req.set([5, 1, 0, 1], 0);
+    address.split('.').forEach((o, i) => (req[4 + i] = Number(o)));
+    req.writeUInt16BE(port, 8);
+  } else if (family === 6) {
+    req = Buffer.alloc(22);
+    req.set([5, 1, 0, 4], 0);
+    ipv6ToBuffer(address).copy(req, 4);
+    req.writeUInt16BE(port, 20);
+  } else {
+    throw new Error('ByeDPI SOCKS5: некорректный адрес назначения ' + ip);
+  }
   up.write(req);
   const head = await readExact(up, 4);
-  const rest = head[3] === 1 ? 6 : head[3] === 4 ? 18 : 0;
-  const tail = rest ? await readExact(up, rest) : Buffer.alloc(0);
+  let tail;
+  if (head[3] === 1) tail = await readExact(up, 6);
+  else if (head[3] === 4) tail = await readExact(up, 18);
+  else if (head[3] === 3) {
+    const len = await readExact(up, 1);
+    tail = Buffer.concat([len, await readExact(up, len[0] + 2)]);
+  } else throw new Error('ByeDPI SOCKS5 вернул неизвестный ATYP: ' + head[3]);
   up.setTimeout(0);
   return { up, rep: head[1], reply: Buffer.concat([head, tail]) };
 }
@@ -1113,11 +1157,12 @@ class DohSocks {
 module.exports = {
   DohSocks,
   resolve4,
+  resolve6,
   parseDohAnswer,
   dohResolve,
   raceConnect,
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood, ipv6ToBuffer },
 };
