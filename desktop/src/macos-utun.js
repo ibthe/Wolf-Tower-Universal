@@ -21,7 +21,7 @@ function physicalInterface() {
 function physicalInterfaceActive(name) {
   try {
     const out = execFileSync('ifconfig', [name], { encoding: 'utf8', timeout: 3000 });
-    return /status:\\s*active/i.test(out);
+    return /status:\s*active/i.test(out);
   } catch (_) {
     return false;
   }
