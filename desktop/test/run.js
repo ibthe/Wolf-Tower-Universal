@@ -193,17 +193,17 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('отдельные маршруты: YouTube CDN и WhatsApp Web не смешиваются с чат-трафиком', () => {
     const [yt, ig, wa] = config.profiles;
     const routes = buildRouteSpecs([
-      { profile: yt, strategy: 'chain-tlsrec' },
+      { profile: yt, strategy: 'chain-oob' },
       { profile: ig, strategy: 'chain-oob' },
       { profile: wa, strategy: 'disorder0' },
     ]);
     assert.deepStrictEqual(routes, [
-      { name: 'YouTube video CDN (service strategy)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
+      { name: 'YouTube video CDN (service strategy)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-oob' },
       { name: 'WhatsApp chat (service strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
       { name: 'WhatsApp Web (service strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder0' },
       { name: 'WhatsApp media/CDN (service strategy)', domains: ['whatsapp.net'], strategy: 'disorder0' },
     ]);
-    const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-tlsrec' }]);
+    const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
     const instagramOnly = buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(instagramOnly, []);
@@ -213,7 +213,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (service strategy)');
     assert.strictEqual(router.routeFor('rr1---sn.c.youtube.com').name, 'YouTube video CDN (service strategy)');
     assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (service strategy)');
-    assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (user strategy)');
+    assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (service strategy)');
     assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (service strategy)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null, 'маршрут Instagram не меняется');
   });
