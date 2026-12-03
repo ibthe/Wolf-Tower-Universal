@@ -281,6 +281,7 @@ const byHealth = (ips) => {
 // прямое соединение нередко единственное, что работает.
 const PATH_BAD_MS = 10 * 60 * 1000;
 const PATH_GOOD_MS = 30 * 60 * 1000;
+const HOST_RETRY_MS = 30 * 1000; // после исчерпания всех путей не ждём таймауты на каждом повторном запросе
 const pathBad = new Map(); // "ip|путь" -> время, до которого путь считаем молчащим
 const pathGoodIp = new Map(); // ip -> { id, exp }
 const pathGoodGroup = new Map(); // группа хостов -> { id, exp }
@@ -511,6 +512,7 @@ class DohSocks {
     this.onKnown = onKnown;
     this.knownTimer = null;
     this.recentHealthy = new Map(); // label -> [{ host, ip, at }], real hosts observed on successful traffic
+    this.hostFailUntil = new Map(); // host -> timestamp: all current attempts failed, retry once cooldown expires
     if (known && typeof known === 'object') {
       for (const [h, ips] of Object.entries(known)) {
         if (!Array.isArray(ips)) continue;
@@ -530,7 +532,7 @@ class DohSocks {
     this.ticks = 0;
     this.ticker = null;
     this.failed = new Map(); // домен -> время последнего сообщения об ошибке (чтобы не засорять журнал)
-    this.counters = { accepted: 0, silent: 0, hedgeWins: 0, killedIdle: 0, killedStalled: 0, directWins: 0 };
+    this.counters = { accepted: 0, silent: 0, hedgeWins: 0, killedIdle: 0, killedStalled: 0, directWins: 0, fastFail: 0 };
   }
 
   /** prevPorts: подпись -> порт, который нужно занять снова (перезапуск без смены адресов в PAC). */
@@ -579,6 +581,7 @@ class DohSocks {
     resetMemory();
     this.seen.clear();
     this.failed.clear();
+    this.hostFailUntil.clear();
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
   }
@@ -716,6 +719,17 @@ class DohSocks {
       return client.end();
     }
     const port = (await readExact(client, 2)).readUInt16BE(0);
+
+    const hostKey = host.toLowerCase();
+    const retryUntil = this.hostFailUntil.get(hostKey) || 0;
+    if (retryUntil > Date.now()) {
+      this.counters.fastFail++;
+      const waitSec = Math.max(1, Math.ceil((retryUntil - Date.now()) / 1000));
+      this.noteOnce(host + '^', `Узел ${host} недавно не ответил ни по одному пути: быстрый отказ, новая проверка через ${waitSec} с`);
+      client.write(FAIL(4)); // узел недоступен; не заставляем браузер держать повторный запрос на таймаутах
+      return client.end();
+    }
+    if (retryUntil) this.hostFailUntil.delete(hostKey);
 
     let ips;
     try {
@@ -918,6 +932,7 @@ class DohSocks {
       if (healthConfirmed) return;
       healthConfirmed = true;
       markGood(cur.ip);
+      this.hostFailUntil.delete(host.toLowerCase());
       this.learnGood(host, cur.ip);
       this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
@@ -938,6 +953,11 @@ class DohSocks {
       if (client.destroyed) return;
       if (!win) {
         this.counters.silent++;
+        this.hostFailUntil.set(host.toLowerCase(), Date.now() + HOST_RETRY_MS);
+        if (this.hostFailUntil.size > 500) {
+          for (const [h, until] of this.hostFailUntil) if (until <= Date.now()) this.hostFailUntil.delete(h);
+          while (this.hostFailUntil.size > 500) this.hostFailUntil.delete(this.hostFailUntil.keys().next().value);
+        }
         rec.closer = 'прокси (нет ответа сервера)';
         this.noteSilent(host, cur.ip, false);
         return client.destroy();
