@@ -146,7 +146,7 @@ async function runProbe() {
       diagnostics,
       makeProcess: () => new ByeDpi(engine.bin),
       freePort,
-      forName: (s) => [...BASE, ...forName(s)],
+      forName: (s) => [...BASE, ...buildGroups(profiles.map((profile) => ({ profile, strategy: s })))],
       profiles,
       candidates,
       isCancelled: () => probeCancel,
