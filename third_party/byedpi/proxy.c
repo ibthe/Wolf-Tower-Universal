@@ -28,6 +28,11 @@
     #include <arpa/inet.h>
     #include <netinet/tcp.h>
     #include <netdb.h>
+#ifdef __APPLE__
+    #include <net/if.h>
+    #include <netinet/in.h>
+    #include <netinet6/in6.h>
+#endif
 
     #if defined(__linux__) && defined(__GLIBC__)
         extern int accept4(int, struct sockaddr *__restrict, socklen_t *__restrict, int);
@@ -417,6 +422,32 @@ static int tls_get_addr(
 }
 
     
+#ifdef __APPLE__
+/*
+ * When Wolf Tower runs behind a utun, ByeDPI's remote sockets must leave through
+ * the physical uplink. IP_BOUND_IF/IPV6_BOUND_IF pins only the outbound socket;
+ * loopback SOCKS listeners remain unaffected. Invalid explicit interfaces fail
+ * closed rather than silently creating a tunnel routing loop.
+ */
+static int bind_physical_interface(int fd, int family)
+{
+    const char *name = getenv("WT_BIND_INTERFACE");
+    if (!name || !*name) return 0;
+    unsigned int index = if_nametoindex(name);
+    if (!index) {
+        fprintf(stderr, "[byedpi] invalid WT_BIND_INTERFACE: %s\\n", name);
+        return -1;
+    }
+    int level = family == AF_INET6 ? IPPROTO_IPV6 : IPPROTO_IP;
+    int option = family == AF_INET6 ? IPV6_BOUND_IF : IP_BOUND_IF;
+    if (setsockopt(fd, level, option, &index, sizeof(index)) < 0) {
+        perror("[byedpi] bind physical interface");
+        return -1;
+    }
+    return 0;
+}
+#endif
+
 static int remote_sock(union sockaddr_u *dst, int type)
 {
     if (params.baddr.sa.sa_family == AF_INET6) {
@@ -437,6 +468,12 @@ static int remote_sock(union sockaddr_u *dst, int type)
         close(sfd);
         return -1;
     }
+#ifdef __APPLE__
+    if (bind_physical_interface(sfd, dst->sa.sa_family) < 0) {
+        close(sfd);
+        return -1;
+    }
+#endif
     if (dst->sa.sa_family == AF_INET6) {
         int no = 0;
         if (setsockopt(sfd, IPPROTO_IPV6,
