@@ -221,10 +221,11 @@ class MacUtunSingBox {
 }
 
 class MacUtunController {
-  constructor({ resourcesDir, userDataPath, physicalIf, physicalGateway: gateway, log = () => {}, onFailure = () => {} }) {
+  constructor({ resourcesDir, userDataPath, physicalIf, physicalIp, physicalGateway: gateway, log = () => {}, onFailure = () => {} }) {
     this.resourcesDir = resourcesDir;
     this.userDataPath = userDataPath;
     this.physicalIf = physicalIf;
+    this.physicalIp = physicalIp;
     this.physicalGateway = gateway;
     this.log = log;
     this.onFailure = onFailure;
@@ -296,10 +297,11 @@ class MacUtunController {
           this.onFailure('физический интерфейс ' + this.physicalIf + ' отключился; восстанавливаю системные маршруты');
         } else {
           try {
+            const currentIp = physicalIPv4(this.physicalIf);
             const uplink = physicalRoute();
-            if (uplink.interface !== this.physicalIf || uplink.gateway !== this.physicalGateway) {
+            if (currentIp !== this.physicalIp || uplink.interface !== this.physicalIf || uplink.gateway !== this.physicalGateway) {
               this.active = false;
-              this.onFailure('изменился физический шлюз или интерфейс; безопасно восстанавливаю маршруты');
+              this.onFailure('изменились IP, шлюз или физический интерфейс; безопасно восстанавливаю маршруты');
             }
           } catch (e) {
             this.active = false;
