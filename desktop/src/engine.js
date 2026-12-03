@@ -465,6 +465,11 @@ class Engine extends EventEmitter {
         resourcesDir: this.resourcesDir,
         userDataPath: this.userDataPath,
         log: (m) => this.log(m),
+        onFailure: (reason) => {
+          if (!this.running || this.restarting) return;
+          this.log('Авария utun: ' + reason + '; выключаю транспорт и восстанавливаю сеть');
+          this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка аварийной остановки utun: ' + e.message));
+        },
       });
       await this.macTun.start({ socksPort: this.macSingBox.port, pids });
       this.socksPort = this.macSingBox.port;
