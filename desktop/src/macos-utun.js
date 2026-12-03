@@ -73,6 +73,19 @@ function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, tcpProxyPort, yout
   rules.push({ network: 'udp', outbound: 'udp-direct' });
   return {
     log: { level: 'info', timestamp: true },
+    dns: {
+      servers: [{
+        type: 'https',
+        tag: 'physical-doh',
+        server: '1.1.1.1',
+        server_port: 443,
+        path: '/dns-query',
+        tls: { enabled: true, server_name: 'cloudflare-dns.com' },
+        bind_interface: physicalIf,
+      }],
+      final: 'physical-doh',
+      strategy: 'prefer_ipv4',
+    },
     inbounds: [{ type: 'mixed', tag: 'wolf-tun-in', listen: '127.0.0.1', listen_port: inboundPort }],
     outbounds: [
       { type: 'socks', tag: 'tcp-proxy', server: '127.0.0.1', server_port: tcpProxyPort, version: '5' },
