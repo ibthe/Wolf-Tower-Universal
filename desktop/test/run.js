@@ -1356,6 +1356,20 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fake.close();
   });
 
+  await test('DNS-переходник: IP с реальным TCP-таймаутом уходит после быстрых и неизвестных адресов', () => {
+    dohHealth.resetMemory();
+    dohHealth.markSlow('203.0.113.90');
+    assert.deepStrictEqual(
+      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
+      ['203.0.113.91', '203.0.113.90']
+    );
+    dohHealth.resetMemory();
+    assert.deepStrictEqual(
+      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
+      ['203.0.113.90', '203.0.113.91']
+    );
+  });
+
   console.log(results.join('\n'));
   console.log(`\nПройдено проверок: ${passed}${process.exitCode ? ', ЕСТЬ ОШИБКИ' : ''}`);
   fs.rmSync(tmp, { recursive: true, force: true });
