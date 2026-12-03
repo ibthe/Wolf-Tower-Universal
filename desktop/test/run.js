@@ -63,26 +63,33 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     dohHealth.resetMemory();
   });
 
-  await test('WhatsApp получает расширенный отдельный пул IP, не затрагивая Instagram family', async () => {
+  await test('WhatsApp refreshes only its own DNS hostname and never borrows generic Meta IPs', async () => {
     dohHealth.resetMemory();
-    const records = {
-      'web.whatsapp.com': ['157.240.205.60', '157.240.205.61', '157.240.205.62'],
-      'www.whatsapp.com': ['157.240.205.63', '157.240.205.64'],
-      'static.whatsapp.net': ['157.240.205.65'],
-      'www.facebook.com': ['157.240.205.66', '157.240.205.67'],
-      'graph.facebook.com': ['157.240.205.68'],
-      'static.xx.fbcdn.net': ['157.240.205.69'],
-      'connect.facebook.net': ['157.240.205.70'],
-    };
+    let whatsappQueries = 0;
     const fakeDoh = async (host) => {
-      const ips = records[host];
-      if (!ips) throw new Error('no fixture for ' + host);
-      return { ips, ttl: 60 };
+      if (host === 'web.whatsapp.com') {
+        whatsappQueries++;
+        return { ips: [whatsappQueries === 1 ? '157.240.205.60' : '157.240.205.61'], ttl: 600 };
+      }
+      if (host === 'www.facebook.com' || host === 'graph.facebook.com' || host === 'static.xx.fbcdn.net' || host === 'connect.facebook.net') {
+        return { ips: ['157.240.205.66'], ttl: 600 };
+      }
+      if (host === 'i.instagram.com') return { ips: ['157.240.205.80'], ttl: 600 };
+      if (host === 'graph.instagram.com') return { ips: ['157.240.205.81'], ttl: 600 };
+      throw new Error('unexpected DNS hostname: ' + host);
     };
-    const ips = await candidateIps('web.whatsapp.com', fakeDoh, async () => { throw new Error('system DNS must not be used'); });
-    assert(ips.length > 6, 'WhatsApp pool must exceed the old six-address ceiling');
-    assert(ips.includes('157.240.205.66'), 'WhatsApp may use the additional Meta edge IP pool');
-    assert(ips.includes('157.240.205.70'), 'all WhatsApp-specific discovery sources should be considered');
+    const lookup = async () => { throw new Error('system DNS must not be used'); };
+    const first = await candidateIps('web.whatsapp.com', fakeDoh, lookup);
+    assert.deepStrictEqual(first, ['157.240.205.60'], 'WhatsApp candidates must come only from its exact DNS hostname');
+    const refreshed = await candidateIps('web.whatsapp.com', fakeDoh, lookup, null, { freshDns: true });
+    assert.deepStrictEqual(refreshed, ['157.240.205.61'], 'freshDns must bypass the still-live DNS cache');
+    assert.strictEqual(whatsappQueries, 2, 'fresh retry must perform another DNS lookup');
+
+    dohHealth.resetMemory();
+    const instagram = await candidateIps('www.instagram.com', fakeDoh, lookup);
+    assert(instagram.includes('157.240.205.80'), 'Instagram own family discovery remains active');
+    assert(instagram.includes('157.240.205.81'), 'Instagram sibling discovery remains unchanged');
+    assert(!instagram.includes('157.240.205.66'), 'Instagram must not absorb generic Facebook fixtures');
     dohHealth.resetMemory();
   });
 
