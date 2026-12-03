@@ -10,7 +10,7 @@ const net = require('net');
  * Подбор группы стратегии в ByeDPI идёт по SNI, поэтому от адреса вместо имени ничего не меняется.
  */
 
-// JSON-API DoH: у обоих серверов в сертификате есть IP-адрес, поэтому подключение идёт по IP.
+// JSON-API DoH: TCP подключается к известному IP, но TLS проверяет сертификат по DNS-имени через SNI/Host.
 const DOH_ENDPOINTS = [
   { host: '1.1.1.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
   { host: '1.0.0.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
