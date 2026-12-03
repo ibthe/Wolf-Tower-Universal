@@ -23,10 +23,7 @@ data class Profile(
     val probeBudgetMs: Int = 0,
 )
 
-data class ProfilesConfig(val profiles: List<Profile>, val strategies: List<String>) {
-    /** Первая в списке: самый нейтральный вариант (разбиение по SNI + disorder), дальше по росту "агрессивности". */
-    val defaultStrategy: String
-        get() = strategies.first()
+data class ProfilesConfig(val profiles: List<Profile>, val strategies: List<String>, val defaultStrategy: String) {
 }
 
 object ProfilesRepository {
@@ -52,6 +49,7 @@ object ProfilesRepository {
                 probeBudgetMs = o.optInt("probe_budget_ms", 0),
             )
         }
-        return ProfilesConfig(profiles, root.optJSONArray("strategies").strings())
+        val strategies = root.optJSONArray("strategies").strings()
+        return ProfilesConfig(profiles, strategies, root.optString("default_strategy", strategies.firstOrNull() ?: "split+disorder"))
     }
 }
