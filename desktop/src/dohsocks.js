@@ -64,7 +64,7 @@ function dohQuery(ep, name, timeoutMs, localAddress = null, recordType = 'A') {
       res.on('end', () => {
         try {
           const r = parseDohAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')), recordType === 'AAAA' ? 6 : 4);
-          r.ips.length ? resolve(r) : reject(new Error('нет записей A'));
+          r.ips.length ? resolve(r) : reject(new Error('нет записей ' + recordType));
         } catch (e) {
           reject(e);
         }
