@@ -419,8 +419,20 @@ class Engine extends EventEmitter {
     this.restarting = true;
     this.log('Перезапуск конвейера: ' + reason);
     try {
-      const prev = this.front ? { ...this.front.ports } : {};
-      await this.stopFront();
+      const existingFront = this.front;
+      const prev = existingFront ? { ...existingFront.ports } : {};
+      const keepFront = !!(
+        existingFront &&
+        existingFront.servers &&
+        existingFront.servers.size === Object.keys(existingFront.ports || {}).length &&
+        [...existingFront.servers.values()].every((server) => server.listening)
+      );
+
+      // Не закрываем локальные SOCKS listeners при обычном восстановлении ByeDPI:
+      // Firefox может надолго исключить PAC-прокси после отказа самого proxy endpoint.
+      if (keepFront) existingFront.resetState();
+      else if (existingFront) await this.stopFront();
+
       await this.stopExtras();
       if (this.bye) {
         const b = this.bye;
@@ -428,10 +440,26 @@ class Engine extends EventEmitter {
         await b.stop();
       }
       if (!(await this.launchByedpi())) throw new Error('ByeDPI не запустился');
-      const front = await this.launchFront(prev);
-      if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
-        this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
-        this.log('Порты переходника изменились, PAC обновлён');
+
+      if (keepFront) {
+        existingFront.upstreamPort = this.spec.port;
+        existingFront.routes = this.spec.extras.map((r) => ({
+          name: r.name,
+          domains: r.domains,
+          port: r.port,
+          fallback: r.fallback,
+        }));
+        // Убираем временные ошибки, которые могли накопиться, пока ByeDPI перезапускался.
+        existingFront.resetState();
+        this.front = existingFront;
+        this.socksPort = existingFront.port;
+        this.log('Локальные SOCKS-порты сохранены; ByeDPI восстановлен за переходником');
+      } else {
+        const front = await this.launchFront(prev);
+        if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
+          this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
+          this.log('Порты переходника изменились, PAC обновлён');
+        }
       }
       this.log('Конвейер перезапущен');
       return true;
