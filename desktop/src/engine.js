@@ -506,7 +506,7 @@ class Engine extends EventEmitter {
       out.push(`Соединения: ${sn.total} (${per}); самое старое ${Math.round(sn.oldestMs / 1000)} с`);
       out.push(`Порты: ${Object.entries(sn.ports).map(([k, v]) => `${k}:${v}`).join(' ')}`);
       const c = sn.counters;
-      out.push(`Счётчики: принято ${this.front.seq}, без ответа ${c.silent}, выиграли запасные пути ${c.hedgeWins} (напрямую ${c.directWins}), закрыто за простой ${c.killedIdle}, за зависание ${c.killedStalled}`);
+      out.push(`Счётчики: принято ${this.front.seq}, без ответа ${c.silent}, выиграли запасные пути ${c.hedgeWins} (напрямую ${c.directWins}), закрыто за простой ${c.killedIdle}, за зависание ${c.killedStalled}, быстрых отказов мёртвым узлам ${c.fastFail || 0}`);
       const d = sn.doh;
       const ago = (t) => (t ? Math.round((Date.now() - t) / 1000) + ' с назад' : 'не было');
       out.push(`DoH: успешно ${d.ok}, ошибок ${d.fail}${d.lastErr ? ' (' + d.lastErr + ')' : ''}, последний успех ${ago(d.lastOk)}, из кэша про запас ${d.stale}, системный DNS ${d.system}`);
