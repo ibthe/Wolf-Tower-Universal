@@ -314,6 +314,9 @@ function resetMemory() {
   pathBad.clear();
   pathGoodIp.clear();
   pathGoodGroup.clear();
+  slowUntil.clear();
+  hostGood.clear();
+  lastProbe.clear();
   cache.clear();
   inflight.clear();
 }
@@ -976,5 +979,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, slowUntil, hostGood, lastProbe, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };
