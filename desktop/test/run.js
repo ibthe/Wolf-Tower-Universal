@@ -1378,6 +1378,17 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
         ['youtube-video', { listening: true }],
       ]),
       resetState() { resetCount++; },
+      snapshot() {
+        return {
+          total: 0,
+          byLabel: {},
+          oldestMs: 0,
+          ports: this.ports,
+          counters: { silent: 0, hedgeWins: 0, directWins: 0, killedIdle: 0, killedStalled: 0, fastFail: 0 },
+          doh: { ok: 0, fail: 0, lastErr: '', lastOk: 0, stale: 0, system: 0 },
+        };
+      },
+      seq: 0,
     };
     eng.front = front;
     eng.socksPort = front.port;
