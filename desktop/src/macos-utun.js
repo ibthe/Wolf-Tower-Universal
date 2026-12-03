@@ -183,10 +183,11 @@ class MacUtunSingBox {
 }
 
 class MacUtunController {
-  constructor({ resourcesDir, userDataPath, log = () => {} }) {
+  constructor({ resourcesDir, userDataPath, log = () => {}, onFailure = () => {} }) {
     this.resourcesDir = resourcesDir;
     this.userDataPath = userDataPath;
     this.log = log;
+    this.onFailure = onFailure;
     this.stateDir = path.join(userDataPath, 'macos-utun');
     this.heartbeatPath = path.join(this.stateDir, 'heartbeat');
     this.stopPath = path.join(this.stateDir, 'stop');
@@ -203,6 +204,23 @@ class MacUtunController {
     try { return fs.readFileSync(this.statePath, 'utf8').trim(); } catch (_) { return ''; }
   }
 
+  supervisorAlive() {
+    try {
+      const pid = Number(fs.readFileSync(path.join(this.stateDir, 'supervisor.pid'), 'utf8').trim());
+      if (!Number.isInteger(pid) || pid < 2) return false;
+      execFileSync('ps', ['-p', String(pid), '-o', 'pid='], { stdio: 'ignore', timeout: 3000 });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  recover() {
+    const command = '/bin/bash ' + [this.helperPath, 'recover', this.stateDir, this.pidsPath].map(shellQuote).join(' ');
+    const script = 'do shell script "' + appleQuote(command) + '" with administrator privileges';
+    execFileSync('osascript', ['-e', script], { timeout: 30000, stdio: 'pipe' });
+  }
+
   heartbeat() {
     try { fs.writeFileSync(this.heartbeatPath, String(Date.now()), { mode: 0o600 }); } catch (_) {}
   }
@@ -213,12 +231,27 @@ class MacUtunController {
     const hevBin = path.join(this.resourcesDir, 'bin', 'darwin', 'hev-socks5-tunnel');
     if (!fs.existsSync(hevBin)) throw new Error('В сборке отсутствует hev-socks5-tunnel');
     fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    if (this.state() && this.state() !== 'STOPPED') {
+      this.log('Обнаружен незавершённый предыдущий utun-сеанс; выполняю восстановление');
+      this.recover();
+    }
     try { fs.unlinkSync(this.stopPath); } catch (_) {}
     fs.writeFileSync(this.configPath, buildHevConfig({ socksPort }), { mode: 0o600 });
     fs.writeFileSync(this.pidsPath, pids.filter((x) => Number.isInteger(x) && x > 1).join('\n') + '\n', { mode: 0o600 });
     fs.writeFileSync(this.statePath, 'STARTING\n', { mode: 0o600 });
     this.heartbeat();
-    this.heartbeatTimer = setInterval(() => this.heartbeat(), 2000);
+    this.heartbeatTimer = setInterval(() => {
+      this.heartbeat();
+      if (this.active) {
+        if (this.state() !== 'READY') {
+          this.active = false;
+          this.onFailure('supervisor сообщил о завершении туннеля: ' + this.state());
+        } else if (!this.supervisorAlive()) {
+          this.active = false;
+          this.onFailure('utun supervisor неожиданно завершился');
+        }
+      }
+    }, 2000);
     const command = '/bin/bash ' + [this.helperPath, 'start', this.configPath, this.stateDir, hevBin, this.pidsPath, this.logPath].map(shellQuote).join(' ');
     const script = 'do shell script "' + appleQuote(command) + '" with administrator privileges';
     try {
@@ -263,8 +296,13 @@ class MacUtunController {
       await sleep(200);
     }
     this.active = false;
+    if (this.state() !== 'STOPPED' && !this.supervisorAlive()) {
+      try { this.recover(); } catch (e) { this.log('Аварийное восстановление маршрутов не удалось: ' + e.message); }
+    } else if (this.state() !== 'STOPPED' && this.supervisorAlive()) {
+      try { this.recover(); } catch (e) { this.log('Принудительное восстановление маршрутов не удалось: ' + e.message); }
+    }
     try { fs.unlinkSync(this.heartbeatPath); } catch (_) {}
-    if (this.state() !== 'STOPPED') this.log('ВНИМАНИЕ: supervisor не подтвердил восстановление маршрутов; см. ' + this.logPath);
+    if (this.state() !== 'STOPPED' && this.state() !== 'FAILED') this.log('ВНИМАНИЕ: supervisor не подтвердил восстановление маршрутов; см. ' + this.logPath);
   }
 }
 
