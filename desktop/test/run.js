@@ -604,9 +604,11 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       assert.ok(await fetchVia('youtube'), 'TLS через ByeDPI с цепочкой разрезов');
       step = 'TLS instagram';
       assert.ok(await fetchVia('instagram'));
+      const frontBefore = engine.front;
       const before = { ...engine.front.ports };
       const pacBefore = engine.pac.content;
       assert.strictEqual(await engine.softRestart('тест'), true, logs.join('\n'));
+      assert.strictEqual(engine.front, frontBefore, 'локальный SOCKS-переходник не перезапускался');
       assert.deepStrictEqual(engine.front.ports, before, 'порты те же');
       assert.strictEqual(engine.pac.content, pacBefore, 'PAC не менялся');
       step = 'после перезапуска';
@@ -617,6 +619,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       step = 'ByeDPI убит';
       for (let i = 0; i < 50 && (engine.bye === old || engine.restarting); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(engine.running && engine.bye !== old && !engine.bye.exited, 'ByeDPI поднят заново: ' + logs.slice(-6).join(' | '));
+      assert.strictEqual(engine.front, frontBefore, 'после падения ByeDPI локальный SOCKS listener остался тем же');
       step = 'после самовосстановления';
       assert.ok(await fetchVia('youtube'));
       } catch (e) {
@@ -1368,6 +1371,54 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
       ['203.0.113.90', '203.0.113.91']
     );
+  });
+
+  await test('движок: softRestart сохраняет локальный SOCKS listener и меняет только upstream ByeDPI', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    let resetCount = 0;
+    let stopFrontCalls = 0;
+    let launchFrontCalls = 0;
+    const front = {
+      ports: { youtube: 41001, 'youtube-video': 41002 },
+      port: 41001,
+      upstreamPort: 18080,
+      routes: [],
+      servers: new Map([
+        ['youtube', { listening: true }],
+        ['youtube-video', { listening: true }],
+      ]),
+      resetState() { resetCount++; },
+    };
+    eng.front = front;
+    eng.socksPort = front.port;
+    eng.running = true;
+    eng.spec = {
+      sel: [],
+      port: 18080,
+      extras: [{ name: 'YouTube video CDN', domains: ['googlevideo.com'], port: 19000, fallback: ['main', 'direct'] }],
+    };
+    eng.bye = { stop: async () => {} };
+    eng.extra = [{}];
+    eng.stopFront = async () => { stopFrontCalls++; eng.front = null; };
+    eng.stopExtras = async () => { eng.extra = []; };
+    eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+    eng.launchFront = async () => { launchFrontCalls++; throw new Error('переходник не должен перезапускаться'); };
+
+    assert.strictEqual(await eng.softRestart('unit test'), true);
+    assert.strictEqual(eng.front, front, 'тот же объект SOCKS-переходника');
+    assert.strictEqual(eng.socksPort, 41001);
+    assert.strictEqual(stopFrontCalls, 0, 'локальные listeners не закрывались');
+    assert.strictEqual(launchFrontCalls, 0, 'новый SOCKS-переходник не создавался');
+    assert.strictEqual(resetCount, 2, 'состояние очищено до и после перезапуска ByeDPI');
+    assert.strictEqual(front.upstreamPort, 18080);
+    assert.deepStrictEqual(front.routes, [{
+      name: 'YouTube video CDN',
+      domains: ['googlevideo.com'],
+      port: 19000,
+      fallback: ['main', 'direct'],
+    }]);
+    assert.strictEqual(eng.restarting, false);
   });
 
   console.log(results.join('\n'));
