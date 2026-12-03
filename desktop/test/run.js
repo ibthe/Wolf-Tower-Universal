@@ -74,6 +74,21 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(config.strategies.filter((n) => supported(n, 'darwin')).length >= 15, 'на macOS остаётся достаточно вариантов');
   });
 
+  await test('macOS: дополнительные стратегии используют только поддерживаемые флаги ByeDPI', () => {
+    const extra = [
+      'mac-split2+disorder', 'mac-split3+disorder', 'mac-split5+disorder',
+      'mac-disorder+split3', 'mac-disorder+split6', 'mac-oob+split',
+      'mac-oob+disorder', 'mac-tlsrec+split3', 'mac-tlsrec+disorder3',
+      'mac-tlsrec+oob', 'mac-chain-split', 'mac-chain-disorder',
+    ];
+    for (const name of extra) {
+      const args = forName(name);
+      assert(args.length > 0, name + ' has arguments');
+      assert(supported(name, 'darwin'), name + ' is supported on macOS');
+      assert(!args.some((arg) => /^-[ftSYT]/.test(arg)), name + ' has no unsupported macOS flags');
+    }
+  });
+
   await test('подбор: причина неудачного запуска ByeDPI попадает в сообщение об ошибке', async () => {
     const { score } = require('../src/autoprobe');
     await assert.rejects(
