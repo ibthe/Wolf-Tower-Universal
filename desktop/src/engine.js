@@ -469,6 +469,7 @@ class Engine extends EventEmitter {
       this.macTun = new MacUtunController({
         resourcesDir: this.resourcesDir,
         userDataPath: this.userDataPath,
+        physicalIf,
         log: (m) => this.log(m),
         onFailure: (reason) => {
           if (!this.running || this.restarting) return;
