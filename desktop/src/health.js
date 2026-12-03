@@ -239,12 +239,12 @@ class Health {
         const failedServices = new Set(failedTargets.map((t) => String(t.id).split(':')[0]));
         const activeServices = new Set(engine.healthTargets().map((t) => String(t.id).split(':')[0]));
         if (failedServices.size < activeServices.size) {
-          this.log('Автовосстановление: обновлены DNS только отказавших узлов; общий конвейер и рабочие сервисы не перезапускаются');
+          this.log('Автовосстановление: выполнена отдельная попытка обновить DNS отказавших узлов; общий конвейер и рабочие сервисы не перезапускаются');
           for (const t of failedTargets) this.streak[t.id] = 0;
           this.healLevel = 0;
           return;
         }
-        this.log('Автовосстановление: DNS обновлён, но отказали все выбранные сервисы; перехожу к проверке общего конвейера');
+        this.log('Автовосстановление: DNS-попытка завершена, но отказали все выбранные сервисы; перехожу к проверке общего конвейера');
       }
     }
 
