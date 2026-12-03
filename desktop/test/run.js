@@ -52,8 +52,13 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       async () => { throw new Error('system DNS must not be used'); },
     );
     assert.deepStrictEqual(resolved, ['2001:db8::1234']);
+    const pacIps = await candidateIps('pac-ipv4.example', async () => ({ ips: ['192.0.2.10'], ttl: 60 }));
+    assert.deepStrictEqual(pacIps, ['192.0.2.10'], 'PAC mode must not add AAAA addresses to IPv4-only ByeDPI');
+    const utunIps = await candidateIps('utun-ipv6.example', async () => ({ ips: ['192.0.2.11'], ttl: 60 }), async () => { throw new Error('system DNS disabled'); }, async () => ({ ips: ['2001:db8::11'], ttl: 60 }));
+    assert.deepStrictEqual(utunIps, ['192.0.2.11', '2001:db8::11'], 'full utun mode explicitly enables AAAA');
     assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').toString('hex'), '20010db8000000000000000000001234');
     assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'main', port: 18080 }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60']);
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'main', port: 18080, ipv6: true }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60', '2a03:2880:f213:c3::167']);
     assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'direct', direct: true }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60', '2a03:2880:f213:c3::167']);
     dohHealth.resetMemory();
   });
@@ -283,18 +288,18 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(routes, [
       { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
       { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder+udp' },
-      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' },
-      { name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' },
+      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder+udp' },
+      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder+udp' },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
     assert.deepStrictEqual(buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]), []);
-    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['chain-oob', 'chain-oob']);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['disorder0', 'disorder0']);
     const router = new DohSocks({ directFallback: false, upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
     assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
-    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (chain-oob)');
+    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (selected strategy)');
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (selected strategy)');
-    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
+    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (selected strategy)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null);
   });
 
