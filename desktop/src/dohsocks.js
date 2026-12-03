@@ -116,12 +116,13 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, 
  * IPv4-адреса домена: сначала DoH, при недоступности DoH системный DNS. Результат кэшируется.
  * @param {(name: string) => Promise<{ips: string[], ttl: number}>} [doh] подмена для тестов
  */
-async function resolve4(host, doh = dohResolve, lookup = dns.promises.lookup) {
+async function resolve4(host, doh = dohResolve, lookup = dns.promises.lookup, { fresh = false } = {}) {
   if (net.isIPv4(host)) return [host];
   const key = host.toLowerCase();
-  const hit = cache.get(key);
+  // WhatsApp may need a new DNS view after SOCKS reports host-unreachable; do not reuse the still-live TTL cache.
+  const hit = fresh ? null : cache.get(key);
   if (hit && hit.exp > Date.now()) return hit.ips;
-  if (inflight.has(key)) return inflight.get(key);
+  if (!fresh && inflight.has(key)) return inflight.get(key);
 
   const pending = (async () => {
     let res = null;
@@ -339,12 +340,13 @@ const FAMILIES = [
   },
   {
     key: 'whatsapp-web',
-    // Отдельный пул адресов только для WhatsApp. Instagram family и её кэш не затрагиваются.
-    // Meta edge-хосты используются только как источники дополнительных IP; исходный TLS SNI сохраняется.
+    // WhatsApp использует только A-записи исходного hostname: чужие Meta-host IP не гарантируют
+    // совместимость с исходным TLS SNI. Никаких IP Instagram/Facebook в пул WhatsApp не добавляем.
     suffixes: ['whatsapp.com', 'wa.me', 'static.whatsapp.net', 'mmg.whatsapp.net', 'pps.whatsapp.net', 'cdn.whatsapp.net', 'crashlogs.whatsapp.net'],
-    siblings: ['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net', 'www.facebook.com', 'graph.facebook.com', 'static.xx.fbcdn.net', 'connect.facebook.net'],
-    ownLimit: 6,
-    siblingLimit: 8,
+    siblings: [],
+    hostScoped: true,
+    ownLimit: 12,
+    siblingLimit: 0,
     maxIps: 12,
   },
 ];
@@ -419,7 +421,7 @@ function resetMemory() {
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
-async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup, doh6 = null) {
+async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup, doh6 = null, options = {}) {
   const resolveAaaa = doh6;
   const literal = String(host).split('%')[0];
   if (net.isIP(literal)) return [literal];
@@ -427,7 +429,7 @@ async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup
   const remembered = hostGood.get(host.toLowerCase());
   const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
   const [v4, v6] = await Promise.allSettled([
-    resolve4(host, doh, lookup),
+    resolve4(host, doh, lookup, { fresh: !!options.freshDns }),
     resolveAaaa ? resolve6(host, resolveAaaa, lookup) : Promise.resolve([]),
   ]);
   const ownRaw = v4.status === 'fulfilled' ? v4.value : [];
@@ -441,7 +443,7 @@ async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup
     const siblingRaw = sib.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
     const healthyOwn = ownRaw.filter((ip) => !isBad(ip));
     const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
-    const good = familyGood.get(fam.key);
+    const good = fam.hostScoped ? null : familyGood.get(fam.key);
     const ownLimit = fam.ownLimit || 2;
     const siblingLimit = fam.siblingLimit || 3;
     const healthy = [...healthyOwn.slice(0, ownLimit), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, siblingLimit)];
@@ -880,6 +882,40 @@ class DohSocks {
         if (client.destroyed) return;
       }
     }
+    if (!r && route && route.name.startsWith('WhatsApp')) {
+      // SOCKS code 4 / TCP timeout means the current resolved destination did not connect.
+      // Refresh only this exact WhatsApp hostname, bypassing its still-valid 60s DNS cache;
+      // never borrow addresses from Facebook/Instagram hostnames.
+      try {
+        const refreshed = await candidateIps(host, this.doh, this.lookup, this.doh6, { freshDns: true });
+        const tried = new Set(ips);
+        const freshOnly = refreshed.filter((ip) => !tried.has(ip));
+        if (freshOnly.length) {
+          this.log(`WhatsApp DNS refresh: ${host}, новые адреса ${freshOnly.join(', ')}`);
+          for (const path of ordered) {
+            const pathIps = ipsForPath(path, freshOnly);
+            if (!pathIps.length) continue;
+            try {
+              r = await raceConnect(path.port, pathIps, port, {
+                staggerMs: this.staggerMs,
+                timeoutMs: this.connectTimeoutMs,
+                path,
+                track: (sock) => {
+                  this.sockets.add(sock);
+                  sock.once('close', () => this.sockets.delete(sock));
+                },
+              });
+              ips = [...ips, ...freshOnly];
+              break;
+            } catch (e) { lastErr = e; if (client.destroyed) return; }
+          }
+        } else {
+          this.log(`WhatsApp DNS refresh: ${host}, новых адресов нет; DNS вернул прежний набор`);
+        }
+      } catch (e) {
+        this.log(`WhatsApp DNS refresh не удался для ${host}: ${e.message}`);
+      }
+    }
     if (!r) {
       this.noteFail(host, lastErr ? lastErr.message : 'нет путей', ips);
       this.coolHost(hostKey, host, port, 'все пути подключения отказали');
@@ -1051,7 +1087,7 @@ class DohSocks {
       this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
       const fam = familyOf(host);
-      if (fam) familyGood.set(fam.key, cur.ip);
+      if (fam && !fam.hostScoped) familyGood.set(fam.key, cur.ip);
       this.noteOk(host, cur.ip, Date.now() - tRace, cur.path);
     };
 
