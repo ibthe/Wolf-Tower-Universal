@@ -272,7 +272,7 @@ class MacUtunController {
     const hevBin = path.join(this.resourcesDir, 'bin', 'darwin', 'hev-socks5-tunnel');
     if (!fs.existsSync(hevBin)) throw new Error('В сборке отсутствует hev-socks5-tunnel');
     fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
-    if (this.state() && this.state() !== 'STOPPED') {
+    if ((this.state() && this.state() !== 'STOPPED') || this.supervisorAlive()) {
       this.log('Обнаружен незавершённый предыдущий utun-сеанс; выполняю восстановление');
       this.recover();
     }
