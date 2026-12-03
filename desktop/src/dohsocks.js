@@ -308,15 +308,17 @@ function orderPaths(paths, group, ip) {
   return [...paths].sort((a, b) => score(a) - score(b));
 }
 
-function resetMemory() {
+function resetMemory({ preserveLearned = false } = {}) {
   badUntil.clear();
   familyGood.clear();
   pathBad.clear();
   pathGoodIp.clear();
   pathGoodGroup.clear();
-  slowUntil.clear();
-  hostGood.clear();
-  lastProbe.clear();
+  if (!preserveLearned) {
+    slowUntil.clear();
+    hostGood.clear();
+    lastProbe.clear();
+  }
   cache.clear();
   inflight.clear();
 }
@@ -553,7 +555,9 @@ class DohSocks {
 
   /** Сброс накопленного состояния (запомненные "плохие" адреса и пути, кэш DNS) и закрытие всех соединений. */
   resetState() {
-    resetMemory();
+    // При runtime-восстановлении сохраняем ранее подтверждённые IP и историю редких проб; полный сброс
+    // этих подсказок нужен только перед новым автоподбором.
+    resetMemory({ preserveLearned: true });
     this.seen.clear();
     this.failed.clear();
     for (const s of this.sockets) s.destroy();
