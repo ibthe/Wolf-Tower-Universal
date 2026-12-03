@@ -43,11 +43,14 @@ function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, fallbackTag, route
       action: 'reject',
     });
   }
+  const fallbackRoute = routes.find((x) => x.id === fallbackTag);
+  if (!fallbackRoute) throw new Error('Не найден fallback ByeDPI route: ' + fallbackTag);
+  const fallbackOutbound = 'byedpi-' + fallbackTag;
   outbounds.push(
-    { type: 'socks', tag: fallbackTag, server: '127.0.0.1', server_port: routes.find((x) => x.id === fallbackTag)?.port || inboundPort, version: '5' },
+    { type: 'socks', tag: fallbackOutbound, server: '127.0.0.1', server_port: fallbackRoute.port, version: '5' },
     { type: 'direct', tag: 'udp-direct', bind_interface: physicalIf },
   );
-  rules.push({ network: 'tcp', outbound: fallbackTag });
+  rules.push({ network: 'tcp', outbound: fallbackOutbound });
   rules.push({ network: 'udp', outbound: 'udp-direct' });
   return {
     log: { level: 'info', timestamp: true },
