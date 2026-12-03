@@ -45,11 +45,13 @@ function buildRouteSpecs(selection) {
       name: 'WhatsApp Web (selected strategy)',
       domains: ['whatsapp.com', 'wa.me'],
       strategy: whatsapp.strategy,
+      maxAttempts: 8,
     });
     routes.push({
       name: 'WhatsApp media/CDN (selected strategy)',
       domains: ['whatsapp.net'],
       strategy: whatsapp.strategy,
+      maxAttempts: 8,
     });
   }
   return routes;
@@ -330,6 +332,7 @@ class Engine extends EventEmitter {
         args: [...BASE, ...forName(r.strategy)],
         // Видеоузлы YouTube: если свой путь молчит, пробуем основной ByeDPI, затем напрямую. Остальным только напрямую.
         fallback: r.domains.includes('googlevideo.com') ? ['main', 'direct'] : ['direct'],
+        maxAttempts: r.maxAttempts,
         port: 0,
       })),
     };
