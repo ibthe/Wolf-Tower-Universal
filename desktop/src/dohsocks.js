@@ -312,6 +312,11 @@ function connectDirect(ip, port, timeoutMs = 8000, track = () => {}) {
   });
 }
 
+/** ByeDPI запущен с -X (IPv4-only); IPv6 оставляем только для прямого резервного пути. */
+function ipsForPath(path, ips) {
+  return path && path.direct ? ips : ips.filter((ip) => net.isIP(String(ip).split('%')[0]) === 4);
+}
+
 /** path: { id, port } (ByeDPI) или { id: 'direct', direct: true }. */
 function connectPath(path, ip, port, timeoutMs, track) {
   return path && path.direct ? connectDirect(ip, port, timeoutMs, track) : connectViaUpstream(path.port, ip, port, timeoutMs, track);
@@ -850,7 +855,9 @@ class DohSocks {
     // Если путь отказывает уже при подключении (процесс ByeDPI упал, порт закрыт), пробуем остальные, а не сдаёмся.
     for (const path of ordered) {
       try {
-        r = await raceConnect(path.port, ips, port, {
+        const pathIps = ipsForPath(path, ips);
+        if (!pathIps.length) continue;
+        r = await raceConnect(path.port, pathIps, port, {
           staggerMs: this.staggerMs,
           timeoutMs: this.connectTimeoutMs,
           path,
@@ -892,12 +899,13 @@ class DohSocks {
       const firstPath = first.path || { id: 'main' };
       let extras = [];
       {
-        const alt = orderPaths(paths, group, first.ip).filter((p) => p.id !== firstPath.id);
+        const alt = orderPaths(paths, group, first.ip).filter((p) => p.id !== firstPath.id && ipsForPath(p, [first.ip]).length);
         const altOk = alt.filter((p) => !isPathBad(first.ip, p.id));
         for (const p of altOk.length ? altOk : alt) extras.push({ ip: first.ip, path: p });
         for (const ip of ips) {
           if (ip === first.ip) continue;
-          extras.push({ ip, path: orderPaths(paths, group, ip)[0] });
+          const candidatePath = orderPaths(paths, group, ip).find((p) => ipsForPath(p, [ip]).length);
+          if (candidatePath) extras.push({ ip, path: candidatePath });
         }
         extras = extras.slice(0, Math.max(0, this.maxAttempts - 1));
       }
