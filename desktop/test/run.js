@@ -59,6 +59,28 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(cfg.route.rules.at(-1).outbound, 'udp-direct');
   });
 
+  await test('macOS utun supervisor script has valid shell syntax', () => {
+    execFileSync('bash', ['-n', path.join(root, 'tools', 'native', 'macos-utun-supervisor.sh')]);
+  });
+
+  await test('sing-box validates the generated macOS utun config on Apple Silicon CI', () => {
+    if (process.platform !== 'darwin') return;
+    const bin = path.join(root, 'desktop', 'resources', 'bin', 'darwin', 'sing-box');
+    if (!fs.existsSync(bin)) return;
+    const cfg = buildMacUtunSingBoxConfig({
+      inboundPort: 10808,
+      physicalIf: 'en0',
+      fallbackTag: 'whatsapp',
+      routes: [
+        { id: 'youtube-video', port: 18081, domains: ['googlevideo.com', 'c.youtube.com'] },
+        { id: 'whatsapp', port: 18080, domains: ['whatsapp.net'] },
+      ],
+    });
+    const file = path.join(tmp, 'macos-utun-singbox.json');
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    execFileSync(bin, ['check', '-c', file], { stdio: 'pipe' });
+  });
+
   await test('macOS Hev config enables UDP relay and mapped DNS', () => {
     const cfg = buildHevConfig({ socksPort: 10808 });
     assert.ok(cfg.includes('  name: utun0'));
