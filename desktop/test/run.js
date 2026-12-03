@@ -1253,6 +1253,15 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(await resolve4('stale.example', doh), ['198.51.100.9'], 'запасной адрес из кэша');
   });
 
+  await test('DoH: если все защищённые резолверы недоступны и кэша нет, системный DNS не используется', async () => {
+    const before = require('../src/dohsocks').dohStat.system;
+    await assert.rejects(
+      resolve4('no-doh-cache.example', async () => { throw new Error('all DoH endpoints timed out'); }),
+      /системный DNS отключён/
+    );
+    assert.strictEqual(require('../src/dohsocks').dohStat.system, before);
+  });
+
   await test('сторож: проба TLS через переходник отличает работающий путь от молчащего', async () => {
     dohHealth.resetMemory();
     // молчащий upstream: SOCKS проходит, TLS-ответа нет
