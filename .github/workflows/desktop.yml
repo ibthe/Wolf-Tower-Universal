@@ -138,6 +138,11 @@ jobs:
         run: bash tools/native/build_singbox_desktop.sh darwin arm64 desktop/resources/bin/darwin
       - name: Build HevSocks5Tunnel utun backend (Apple Silicon)
         run: bash tools/native/build_hev_tunnel_macos.sh desktop/resources/bin/darwin
+      - name: Install macOS utun supervisor
+        run: |
+          cp tools/native/macos-utun-supervisor.sh desktop/resources/bin/darwin/macos-utun-supervisor.sh
+          chmod 755 desktop/resources/bin/darwin/macos-utun-supervisor.sh
+          bash -n desktop/resources/bin/darwin/macos-utun-supervisor.sh
       - name: Collect native licenses
         run: |
           bash tools/native/collect_licenses.sh
