@@ -440,8 +440,8 @@ class Engine extends EventEmitter {
       };
       if (!(await this.launchByedpi())) throw new Error('Не удалось запустить ByeDPI');
       const routes = [
-        { id: fallback.profile.id, port: this.spec.port, domains: fallback.profile.domains },
         ...this.spec.extras.map((e) => ({ id: e.id, port: e.port, domains: e.domains })),
+        { id: fallback.profile.id, port: this.spec.port, domains: fallback.profile.domains },
       ];
       const singboxPort = await freePort();
       const singboxConfig = buildMacUtunSingBoxConfig({
