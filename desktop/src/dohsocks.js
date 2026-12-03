@@ -969,7 +969,7 @@ class DohSocks {
         if (youtubeCdn) {
           const summary = attempts.map((a) => {
             const target = `${a.spec.ip}/${a.spec.path.id}`;
-            if (a.result === 'reply') return `${target}: TLS-ответ ${a.waitMs} мс (${a.bytes} Б)`;
+            if (a.result === 'reply') return `${target}: TCP ${a.connectMs} мс, TLS-ответ ${a.waitMs} мс (${a.bytes} Б)`;
             if (a.result === 'silent') return `${target}: TCP установлен, TLS молчит ${a.waitMs} мс`;
             if (a.result === 'connect-error') return `${target}: TCP/SOCKS ошибка ${a.error}`;
             if (a.result === 'cancelled') return `${target}: отменено после победы другого пути`;
@@ -1052,7 +1052,7 @@ class DohSocks {
           if (spec.ip !== first.ip || spec.path.id !== firstPath.id) {
             this.counters.hedgeWins++;
             if (spec.path.id === 'direct') this.counters.directWins++;
-            this.noteOnce(host + '>', `Узел не отвечал на ${first.ip}/${firstPath.id} , ответил ${spec.ip}/${spec.path.id}: ${host}`);
+            this.noteOnce(host + '>', `Узел не отвечал на ${first.ip}/${firstPath.id}, ответил ${spec.ip}/${spec.path.id}: ${host}`);
           }
           return finish({ conn, reply, tried });
         }
