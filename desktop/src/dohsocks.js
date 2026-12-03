@@ -81,7 +81,7 @@ function dohQuery(ep, name, timeoutMs) {
  * на остальные: разные серверы отдают разные адреса, а часть адресов провайдер может блокировать по IP
  * (например, у Instagram один адрес закрыт, а другой открывается).
  */
-function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
+function dohResolve(name, timeoutMs = 3000, graceMs = 900) {
   return new Promise((resolve, reject) => {
     let left = DOH_ENDPOINTS.length;
     let lastErr;
