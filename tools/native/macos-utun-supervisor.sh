@@ -104,6 +104,24 @@ recover() {
   STATE="$1"
   PIDS="$2"
   TUN_IF="utun1"
+  if [ -f "$STATE/supervisor.pid" ]; then
+    spid="$(cat "$STATE/supervisor.pid" 2>/dev/null || true)"
+    case "$spid" in
+      ''|*[!0-9]*) ;;
+      *)
+        if [ "$spid" -gt 1 ]; then
+          cmd="$(ps -p "$spid" -o command= 2>/dev/null || true)"
+          case "$cmd" in
+            *macos-utun-supervisor.sh*supervise*)
+              kill -TERM "$spid" 2>/dev/null || true
+              sleep 2
+              kill -KILL "$spid" 2>/dev/null || true
+              ;;
+          esac
+        fi
+        ;;
+    esac
+  fi
   delete_route_if_ours 0.0.0.0/1 -inet
   delete_route_if_ours 128.0.0.0/1 -inet
   delete_route_if_ours ::/1 -inet6
