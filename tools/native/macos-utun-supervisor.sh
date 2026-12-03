@@ -141,6 +141,7 @@ recover() {
   STATE="$1"
   PIDS="$2"
   TUN_IF="utun1"
+  hp=""
   PHYS_IF="$(cat "$STATE/physical-if" 2>/dev/null || true)"
   PHYS_GW="$(cat "$STATE/physical-gateway" 2>/dev/null || true)"
   if [ -f "$STATE/supervisor.pid" ]; then
