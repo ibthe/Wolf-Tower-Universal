@@ -134,6 +134,8 @@ jobs:
         run: bash tools/native/build_tpws_desktop.sh darwin arm64 desktop/resources/bin/darwin
       - name: Build sing-box (Apple Silicon)
         run: bash tools/native/build_singbox_desktop.sh darwin arm64 desktop/resources/bin/darwin
+      - name: Build HevSocks5Tunnel utun backend (Apple Silicon)
+        run: bash tools/native/build_hev_tunnel_macos.sh desktop/resources/bin/darwin
       - name: Collect native licenses
         run: |
           bash tools/native/collect_licenses.sh
@@ -144,9 +146,11 @@ jobs:
           file desktop/resources/bin/darwin/ciadpi
           file desktop/resources/bin/darwin/tpws
           file desktop/resources/bin/darwin/sing-box
+          file desktop/resources/bin/darwin/hev-socks5-tunnel
           lipo desktop/resources/bin/darwin/ciadpi -verify_arch arm64
           lipo desktop/resources/bin/darwin/tpws -verify_arch arm64
           lipo desktop/resources/bin/darwin/sing-box -verify_arch arm64
+          lipo desktop/resources/bin/darwin/hev-socks5-tunnel -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: ciadpi-macos
