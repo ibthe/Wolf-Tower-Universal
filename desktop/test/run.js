@@ -681,10 +681,11 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
   await test('DoH: каждый IP-резолвер использует корректные TLS SNI и HTTP Host', () => {
     const endpoints = dohHealth.DOH_ENDPOINTS;
-    assert.strictEqual(endpoints.length, 4);
+    assert.strictEqual(endpoints.length, 6);
     assert(endpoints.every((x) => x.servername && x.authority));
     assert(endpoints.filter((x) => x.authority === 'cloudflare-dns.com').length >= 2);
     assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
+    assert(endpoints.filter((x) => x.authority === 'unfiltered.adguard-dns.com').length >= 2);
   });
 
   await test('DNS: параллельные проверки одного домена используют один DoH-запрос', async () => {
@@ -1360,7 +1361,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('DoH: сохранённый рабочий IP домена идёт перед новым DNS и переживает сброс временного состояния', async () => {
-    dohHealth.hostGood.clear();
+    // Изолируем проверку от bad-IP/family/path состояния, оставленного предыдущими тестами.
+    dohHealth.resetMemory();
     const front = new DohSocks({ upstreamPort: 1, known: { 'web.whatsapp.com': ['57.144.249.32'] } });
     const ips = await candidateIps('web.whatsapp.com', async () => ({ ips: ['157.240.205.60'], ttl: 60 }));
     assert.deepStrictEqual(ips.slice(0, 2), ['57.144.249.32', '157.240.205.60']);
