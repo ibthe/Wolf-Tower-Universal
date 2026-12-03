@@ -74,6 +74,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       if (host === 'www.facebook.com' || host === 'graph.facebook.com' || host === 'static.xx.fbcdn.net' || host === 'connect.facebook.net') {
         return { ips: ['157.240.205.66'], ttl: 600 };
       }
+      if (host === 'www.instagram.com') return { ips: ['157.240.205.79'], ttl: 600 };
       if (host === 'i.instagram.com') return { ips: ['157.240.205.80'], ttl: 600 };
       if (host === 'graph.instagram.com') return { ips: ['157.240.205.81'], ttl: 600 };
       throw new Error('unexpected DNS hostname: ' + host);
@@ -87,7 +88,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
     dohHealth.resetMemory();
     const instagram = await candidateIps('www.instagram.com', fakeDoh, lookup);
-    assert(instagram.includes('157.240.205.80'), 'Instagram own family discovery remains active');
+    assert(instagram.includes('157.240.205.79'), 'Instagram own hostname DNS remains active');
+    assert(instagram.includes('157.240.205.80'), 'Instagram sibling discovery remains active');
     assert(instagram.includes('157.240.205.81'), 'Instagram sibling discovery remains unchanged');
     assert(!instagram.includes('157.240.205.66'), 'Instagram must not absorb generic Facebook fixtures');
     dohHealth.resetMemory();
@@ -852,7 +854,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   // поддельный ByeDPI: на "закрытые" адреса не отвечает вообще (как блокировка по IP), на остальные отвечает эхом
-  const fakeSocksUpstream = async (blockedIps, seen) => {
+  const fakeSocksUpstream = async (blockedIps, seen, unreachableIps = []) => {
     const srv = net.createServer((s) => {
       s.on('error', () => {});
       s.once('data', () => {
@@ -861,6 +863,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
           const ip = [...d.subarray(4, 8)].join('.');
           seen.push(ip);
           if (blockedIps.includes(ip)) return; // молчим: соединение "висит"
+          if (unreachableIps.includes(ip)) return s.write(Buffer.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0])); // SOCKS host unreachable
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
           s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
         });
@@ -891,6 +894,23 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       c.on('error', reject);
       setTimeout(() => reject(new Error('таймаут теста')), 6000);
     });
+
+  await test('DNS-переходник: SOCKS code 4 на первом WhatsApp IP не блокирует перебор следующего IP', async () => {
+    dohHealth.resetMemory();
+    const seen = [];
+    const firstIp = '203.0.113.90';
+    const secondIp = '203.0.113.91';
+    const fake = await fakeSocksUpstream([], seen, [firstIp]);
+    const winner = await raceConnect(fake.address().port, [firstIp, secondIp], 443, {
+      staggerMs: 20,
+      timeoutMs: 1000,
+    });
+    assert.strictEqual(winner.ip, secondIp);
+    assert.deepStrictEqual(seen, [firstIp, secondIp], 'after SOCKS code 4 the next DNS candidate must be attempted');
+    winner.up.destroy();
+    fake.close();
+    dohHealth.resetMemory();
+  });
 
   await test('DNS-переходник: закрытый провайдером адрес пропускается, берётся рабочий', async () => {
     dohHealth.resetMemory();
