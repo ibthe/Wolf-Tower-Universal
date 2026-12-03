@@ -9,7 +9,7 @@ const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
 
-const { buildGroups, loadConfig, forName, parseRaw, enabledIds, supported, BASE } = require('../src/profiles');
+const { buildGroups, loadConfig, forName, forService, parseRaw, enabledIds, supported, BASE } = require('../src/profiles');
 const { buildPac, PacServer } = require('../src/pac');
 const { Store } = require('../src/store');
 const { License } = require('../src/license');
@@ -190,32 +190,48 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(lic.verifyKey('bad').reason, 'Неверный формат ключа');
   });
 
-  await test('отдельные маршруты: YouTube CDN и WhatsApp Web не смешиваются с чат-трафиком', () => {
+  await test('отдельные маршруты сохраняют специальные длинные цепочки YouTube и WhatsApp', () => {
     const [yt, ig, wa] = config.profiles;
     const routes = buildRouteSpecs([
       { profile: yt, strategy: 'chain-oob' },
       { profile: ig, strategy: 'chain-oob' },
-      { profile: wa, strategy: 'disorder0' },
+      { profile: wa, strategy: 'disorder+udp' },
     ]);
     assert.deepStrictEqual(routes, [
-      { name: 'YouTube video CDN (service strategy)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-oob' },
-      { name: 'WhatsApp chat (service strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
-      { name: 'WhatsApp Web (service strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder0' },
-      { name: 'WhatsApp media/CDN (service strategy)', domains: ['whatsapp.net'], strategy: 'disorder0' },
+      { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
+      { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder+udp' },
+      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' },
+      { name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
-    const instagramOnly = buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]);
-    assert.deepStrictEqual(instagramOnly, []);
-    const whatsappOnly = buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]);
-    assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me'], ['whatsapp.net']]);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]), []);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['chain-oob', 'chain-oob']);
     const router = new DohSocks({ directFallback: false, upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
-    assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (service strategy)');
-    assert.strictEqual(router.routeFor('rr1---sn.c.youtube.com').name, 'YouTube video CDN (service strategy)');
-    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (service strategy)');
-    assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (service strategy)');
-    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (service strategy)');
-    assert.strictEqual(router.routeFor('www.instagram.com'), null, 'маршрут Instagram не меняется');
+    assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
+    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (chain-oob)');
+    assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (selected strategy)');
+    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
+    assert.strictEqual(router.routeFor('www.instagram.com'), null);
+  });
+
+  await test('одна и та же disorder+udp превращается в разные цепочки для разных сервисов', () => {
+    assert.deepStrictEqual(forService('whatsapp', 'disorder+udp'), ['-d1+s', '-a1']);
+    assert.deepStrictEqual(forService('youtube', 'disorder+udp'), forName('chain-tlsrec'));
+    assert.deepStrictEqual(forService('instagram', 'disorder+udp'), forName('chain-mix2'));
+    const [yt, ig, wa] = config.profiles;
+    const args = buildGroups([
+      { profile: yt, strategy: 'disorder+udp' },
+      { profile: ig, strategy: 'disorder+udp' },
+      { profile: wa, strategy: 'disorder+udp' },
+    ]);
+    assert(args.includes('-a1'), 'UDP-параметр остаётся в профиле WhatsApp');
+    const ytStart = args.indexOf(':youtube.com');
+    const igStart = args.indexOf(':instagram.com');
+    assert(ytStart >= 0 && igStart >= 0);
+    assert.deepStrictEqual(args.slice(ytStart + 1, args.indexOf('--auto=none', ytStart)), forName('chain-tlsrec'));
+    assert.deepStrictEqual(args.slice(igStart + 1, args.indexOf('--auto=none', igStart)), forName('chain-mix2'));
+    assert.strictEqual(config.defaultStrategy, 'split+disorder');
   });
 
   await test('macOS tpws: safe split and split-disorder strategies', () => {
