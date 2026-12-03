@@ -10,6 +10,11 @@ const { socks5Connect } = require('./probe');
  * Цель: после сбоя связь возвращается сама, а в журнале остаётся полная картина момента сбоя.
  */
 
+function parseHttpStatus(line) {
+  const match = /^HTTP\\/1\\.[01]\\s+(\\d{3})(?:\\s|$)/i.exec(String(line || '').trim());
+  return match ? Number(match[1]) : 0;
+}
+
 function probeVia(port, host, timeoutMs, destPort = 443) {
   return new Promise((resolve) => {
     const t0 = Date.now();
@@ -37,9 +42,24 @@ function probeVia(port, host, timeoutMs, destPort = 443) {
       (sock) => {
         raw = sock;
         if (finished) return sock.destroy();
-        secure = tls.connect({ socket: sock, servername: host, rejectUnauthorized: false });
-        secure.once('secureConnect', () => done({ ok: true }));
-        secure.once('error', (e) => done({ ok: false, why: 'TLS: ' + (e.code || e.message) }));
+        secure = tls.connect({ socket: sock, servername: host, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
+        let responseHead = '';
+        secure.once('secureConnect', () => {
+          // TLS handshake alone is insufficient: the browser needs an application response, not just a live socket.
+          secure.write(`GET / HTTP/1.1\\r\\nHost: ${host}\\r\\nUser-Agent: WolfTower-Health/1.0\\r\\nAccept: */*\\r\\nRange: bytes=0-0\\r\\nConnection: close\\r\\n\\r\\n`);
+        });
+        secure.on('data', (chunk) => {
+          responseHead += chunk.toString('latin1');
+          const end = responseHead.indexOf('\\r\\n');
+          if (end < 0 && responseHead.length < 8192) return;
+          const statusCode = parseHttpStatus(end >= 0 ? responseHead.slice(0, end) : responseHead);
+          if (statusCode >= 200 && statusCode <= 599) return done({ ok: true, statusCode, why: 'HTTP ' + statusCode });
+          if (statusCode) return done({ ok: false, statusCode, why: 'HTTP: неожиданный статус ' + statusCode });
+          return done({ ok: false, why: 'HTTP: некорректный ответ сервера' });
+        });
+        secure.once('end', () => done({ ok: false, why: 'HTTP: сервер закрыл соединение без ответа' }));
+        secure.once('close', () => { if (!finished) done({ ok: false, why: 'HTTP: соединение закрыто без ответа' }); });
+        secure.once('error', (e) => done({ ok: false, why: 'TLS/HTTP: ' + (e.code || e.message) }));
       },
       (e) => done({ ok: false, why: e.message })
     );
@@ -64,7 +84,7 @@ function probeDirect(target, timeoutMs) {
 }
 
 class Health {
-  constructor({ engine, log, intervalMs = 30000, firstDelayMs = 20000, lagWarnMs = 2000, probeTimeoutMs = 8000, healGapMs = 60000, baselineHosts = ['www.wikipedia.org', 'example.com'] }) {
+  constructor({ engine, log, intervalMs = 30000, firstDelayMs = 20000, lagWarnMs = 2000, probeTimeoutMs = 8000, healGapMs = 60000, baselineHosts = ['www.wikipedia.org', 'example.com'], probe = probeVia }) {
     this.engine = engine;
     this.log = log;
     this.intervalMs = intervalMs;
@@ -73,6 +93,7 @@ class Health {
     this.probeTimeoutMs = probeTimeoutMs;
     this.healGapMs = healGapMs;
     this.baselineHosts = baselineHosts;
+    this.probe = probe;
     this.timer = null;
     this.lagTimer = null;
     this.running = false;
@@ -145,7 +166,7 @@ class Health {
       this.rounds++;
       const targets = engine.healthTargets();
       if (!targets.length) return;
-      const [netOk, ...res] = await Promise.all([this.baseline(), ...targets.map((t) => probeVia(t.port, t.host, this.probeTimeoutMs, t.destPort || 443))]);
+      const [netOk, ...res] = await Promise.all([this.baseline(), ...targets.map((t) => this.probe(t.port, t.host, this.probeTimeoutMs, t.destPort || 443))]);
       if (!this.running || !engine.running) return;
       if (!netOk) {
         if (!this.netDown) this.log('Проверка связи: обычные сайты напрямую тоже не отвечают, похоже, пропал интернет (сеть, Wi-Fi). Конвейер не трогаю');
@@ -170,6 +191,14 @@ class Health {
         this.log('Проверка связи: ' + parts.join('; '));
       }
       this.last = sig;
+
+      const failedTargets = targets.filter((t) => this.streak[t.id] >= 2);
+      if (failedTargets.length) {
+        const reason = failedTargets.map((t) => `${t.name} (${t.host})`).join(', ');
+        if (failedTargets.some((t) => this.streak[t.id] === 2)) this.dump('маршрут не отвечает: ' + reason);
+        await this.heal(reason);
+        return;
+      }
 
       if (okCount > 0) {
         if (this.healLevel > 0 && okCount === targets.length) this.log('Связь восстановлена');
@@ -196,17 +225,17 @@ class Health {
     for (const l of this.engine.describeState()) this.log('  ' + l);
   }
 
-  async heal() {
+  async heal(reason = 'сервисы не отвечают') {
     const now = Date.now();
     if (this.gaveUp || now - this.lastHeal < this.healGapMs) return;
     this.lastHeal = now;
     this.healLevel++;
     const engine = this.engine;
     if (this.healLevel === 1) {
-      this.log('Автовосстановление, шаг 1: сброс состояния переходника и закрытие зависших соединений');
+      this.log('Автовосстановление, шаг 1: сброс состояния переходника и закрытие зависших соединений (' + reason + ')');
       if (engine.front) engine.front.resetState();
     } else if (this.healLevel <= 3) {
-      this.log(`Автовосстановление, шаг ${this.healLevel}: перезапуск ByeDPI и переходника`);
+      this.log(`Автовосстановление, шаг ${this.healLevel}: перезапуск ByeDPI и переходника (${reason})`);
       await engine.softRestart('сторож: сервисы не отвечают');
     } else {
       this.gaveUp = true;
@@ -216,4 +245,4 @@ class Health {
   }
 }
 
-module.exports = { Health, probeVia, probeDirect };
+module.exports = { Health, probeVia, probeDirect, parseHttpStatus };
