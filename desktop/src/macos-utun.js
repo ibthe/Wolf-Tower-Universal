@@ -20,8 +20,8 @@ function physicalInterface() {
 
 function physicalGateway() {
   const out = execFileSync('route', ['-n', 'get', '-inet', 'default'], { encoding: 'utf8', timeout: 5000 });
-  const match = out.match(/^\\s*gateway:\\s*(\\S+)/m);
-  if (!match || !/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(match[1])) {
+  const match = out.match(/^\s*gateway:\s*(\S+)/m);
+  if (!match || !/^\d+\.\d+\.\d+\.\d+$/.test(match[1])) {
     throw new Error('Не удалось определить IPv4-шлюз физического интерфейса для исключений DoH');
   }
   return match[1];
@@ -253,8 +253,8 @@ class MacUtunController {
     }
     try { fs.unlinkSync(this.stopPath); } catch (_) {}
     fs.writeFileSync(this.configPath, buildHevConfig({ socksPort }), { mode: 0o600 });
-    fs.writeFileSync(path.join(this.stateDir, 'physical-if'), physicalIf + '\\n', { mode: 0o600 });
-    fs.writeFileSync(path.join(this.stateDir, 'physical-gateway'), gateway + '\\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(this.stateDir, 'physical-if'), physicalIf + '\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(this.stateDir, 'physical-gateway'), gateway + '\n', { mode: 0o600 });
     fs.writeFileSync(this.pidsPath, pids.filter((x) => Number.isInteger(x) && x > 1).join('\n') + '\n', { mode: 0o600 });
     fs.writeFileSync(this.statePath, 'STARTING\n', { mode: 0o600 });
     this.heartbeat();
