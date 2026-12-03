@@ -189,6 +189,19 @@ recover() {
       fi
     done < "$PIDS"
   fi
+  sleep 1
+  if [ -n "$hp" ]; then
+    cmd="$(ps -p "$hp" -o command= 2>/dev/null || true)"
+    case "$cmd" in *hev-socks5-tunnel*) kill -KILL "$hp" 2>/dev/null || true ;; esac
+  fi
+  if [ -f "$PIDS" ]; then
+    while IFS= read -r pid; do
+      case "$pid" in ''|*[!0-9]*) continue ;; esac
+      [ "$pid" -gt 1 ] || continue
+      cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+      case "$cmd" in *ciadpi*|*sing-box*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+    done < "$PIDS"
+  fi
   rm -f "$STATE/supervisor.pid"
   printf 'STOPPED\n' > "$STATE/state"
 }
