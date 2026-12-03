@@ -12,8 +12,10 @@ const net = require('net');
 
 // JSON-API DoH: у обоих серверов в сертификате есть IP-адрес, поэтому подключение идёт по IP.
 const DOH_ENDPOINTS = [
-  { host: '1.1.1.1', path: '/dns-query' },
-  { host: '8.8.8.8', path: '/resolve' },
+  { host: '1.1.1.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
+  { host: '1.0.0.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
+  { host: '8.8.8.8', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
+  { host: '8.8.4.4', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
@@ -39,10 +41,11 @@ function dohQuery(ep, name, timeoutMs) {
   return new Promise((resolve, reject) => {
     const opts = {
       host: ep.host,
+      servername: ep.servername,
       port: ep.port || 443,
       path: `${ep.path}?name=${encodeURIComponent(name)}&type=A`,
       method: 'GET',
-      headers: { Accept: 'application/dns-json' },
+      headers: { Accept: 'application/dns-json', Host: ep.authority },
       agent,
       timeout: timeoutMs,
     };
@@ -960,5 +963,5 @@ module.exports = {
   raceConnect,
   candidateIps,
   dohStat,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
 };
