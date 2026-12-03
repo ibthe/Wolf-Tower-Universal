@@ -70,6 +70,8 @@ internal fun buildSingBoxTransportRules(
     quicBlockedDomains: List<String>,
     serviceRoutes: List<Triple<String, List<String>, Int>>,
 ): List<SingBoxTransportRule> = buildList {
+    // Inspect TLS/QUIC metadata before domain-based routing; mapped-DNS names remain available as a second source.
+    add(SingBoxTransportRule(action = "sniff"))
     for ((id, domains, _) in serviceRoutes) {
         if (domains.isNotEmpty()) add(SingBoxTransportRule(
             domainSuffix = domains.distinct(),
