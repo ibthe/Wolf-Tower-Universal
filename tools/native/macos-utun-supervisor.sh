@@ -12,6 +12,33 @@ delete_route_if_ours() {
   fi
 }
 
+add_doh_routes() {
+  : > "$STATE/doh-routes"
+  for ip in 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4; do
+    existing="$(route -n get "$ip" 2>/dev/null || true)"
+    if printf '%s\n' "$existing" | grep -q "destination: $ip"; then
+      if printf '%s\n' "$existing" | grep -q "interface: $PHYS_IF"; then
+        continue
+      fi
+      return 1
+    fi
+    route -n add -host "$ip" "$PHYS_GW" -ifscope "$PHYS_IF" || return 1
+    printf '%s\n' "$ip" >> "$STATE/doh-routes"
+  done
+}
+
+delete_doh_routes() {
+  [ -f "$STATE/doh-routes" ] || return 0
+  while IFS= read -r ip; do
+    case "$ip" in 1.1.1.1|1.0.0.1|8.8.8.8|8.8.4.4) ;; *) continue ;; esac
+    out="$(route -n get "$ip" 2>/dev/null || true)"
+    if printf '%s\n' "$out" | grep -q "gateway: $PHYS_GW" && printf '%s\n' "$out" | grep -q "interface: $PHYS_IF"; then
+      route -n delete -host "$ip" >/dev/null 2>&1 || true
+    fi
+  done < "$STATE/doh-routes"
+  rm -f "$STATE/doh-routes"
+}
+
 save_dns() {
   mkdir -p "$STATE/dns"
   : > "$STATE/dns/indexes"
@@ -76,6 +103,7 @@ cleanup() {
   delete_route_if_ours 128.0.0.0/1 -inet
   delete_route_if_ours ::/1 -inet6
   delete_route_if_ours 8000::/1 -inet6
+  delete_doh_routes
   restore_dns || echo "[$(date)] WARNING: failed to restore one or more DNS services"
   if [ -n "$HEV_PID" ] && kill -0 "$HEV_PID" 2>/dev/null; then
     cmd="$(ps -p "$HEV_PID" -o command= 2>/dev/null || true)"
@@ -104,6 +132,8 @@ recover() {
   STATE="$1"
   PIDS="$2"
   TUN_IF="utun1"
+  PHYS_IF="$(cat "$STATE/physical-if" 2>/dev/null || true)"
+  PHYS_GW="$(cat "$STATE/physical-gateway" 2>/dev/null || true)"
   if [ -f "$STATE/supervisor.pid" ]; then
     spid="$(cat "$STATE/supervisor.pid" 2>/dev/null || true)"
     case "$spid" in
@@ -127,6 +157,7 @@ recover() {
   delete_route_if_ours 128.0.0.0/1 -inet
   delete_route_if_ours ::/1 -inet6
   delete_route_if_ours 8000::/1 -inet6
+  delete_doh_routes
   restore_dns || true
   if [ -f "$STATE/hev.pid" ]; then
     hp="$(cat "$STATE/hev.pid" 2>/dev/null || true)"
@@ -160,7 +191,7 @@ if [ "$ACTION" = "recover" ]; then
 fi
 
 if [ "$ACTION" = "start" ]; then
-  CONFIG="$2"; STATE="$3"; HEV="$4"; PIDS="$5"; LOG="$6"
+  CONFIG="$2"; STATE="$3"; HEV="$4"; PIDS="$5"; LOG="$6"; PHYS_IF="$7"; PHYS_GW="$8"
   mkdir -p "$STATE"
   if [ -f "$STATE/supervisor.pid" ]; then
     old="$(cat "$STATE/supervisor.pid" 2>/dev/null || true)"
@@ -168,7 +199,7 @@ if [ "$ACTION" = "start" ]; then
   fi
   if [ -f "$STATE/dns/indexes" ]; then recover "$STATE" /dev/null; fi
   rm -f "$STATE/stop"
-  nohup /bin/bash "$0" supervise "$CONFIG" "$STATE" "$HEV" "$PIDS" "$LOG" >/dev/null 2>&1 </dev/null &
+  nohup /bin/bash "$0" supervise "$CONFIG" "$STATE" "$HEV" "$PIDS" "$LOG" "$PHYS_IF" "$PHYS_GW" >/dev/null 2>&1 </dev/null &
   echo $! > "$STATE/supervisor.pid"
   chmod 644 "$STATE/supervisor.pid"
   exit 0
@@ -179,7 +210,7 @@ if [ "$ACTION" != "supervise" ]; then
   exit 2
 fi
 
-CONFIG="$2"; STATE="$3"; HEV="$4"; PIDS="$5"; LOG="$6"
+CONFIG="$2"; STATE="$3"; HEV="$4"; PIDS="$5"; LOG="$6"; PHYS_IF="$7"; PHYS_GW="$8"
 TUN_IF="utun1"
 HEV_PID=""
 mkdir -p "$STATE"
@@ -231,6 +262,7 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 save_dns || { FAILURE=1; printf 'FAILED could not save current DNS configuration\n' > "$STATE/state"; exit 1; }
+add_doh_routes || { FAILURE=1; printf 'FAILED could not add physical DoH bypass routes\n' > "$STATE/state"; exit 1; }
 route -n add -inet 0.0.0.0/1 -interface "$TUN_IF" || { FAILURE=1; printf 'FAILED could not add IPv4 lower /1 route\n' > "$STATE/state"; exit 1; }
 route -n add -inet 128.0.0.0/1 -interface "$TUN_IF" || { FAILURE=1; printf 'FAILED could not add IPv4 upper /1 route\n' > "$STATE/state"; exit 1; }
 if [ "$HAS_IPV6" = "yes" ]; then
