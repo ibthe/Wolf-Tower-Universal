@@ -681,10 +681,11 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
   await test('DoH: каждый IP-резолвер использует корректные TLS SNI и HTTP Host', () => {
     const endpoints = dohHealth.DOH_ENDPOINTS;
-    assert.strictEqual(endpoints.length, 4);
+    assert.strictEqual(endpoints.length, 6);
     assert(endpoints.every((x) => x.servername && x.authority));
     assert(endpoints.filter((x) => x.authority === 'cloudflare-dns.com').length >= 2);
     assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
+    assert(endpoints.filter((x) => x.authority === 'unfiltered.adguard-dns.com').length >= 2);
   });
 
   await test('DNS: параллельные проверки одного домена используют один DoH-запрос', async () => {
@@ -1253,6 +1254,15 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(await resolve4('stale.example', doh), ['198.51.100.9'], 'запасной адрес из кэша');
   });
 
+  await test('DoH: если все защищённые резолверы недоступны и кэша нет, системный DNS не используется', async () => {
+    const before = require('../src/dohsocks').dohStat.system;
+    await assert.rejects(
+      resolve4('no-doh-cache.example', async () => { throw new Error('all DoH endpoints timed out'); }),
+      /системный DNS отключён/
+    );
+    assert.strictEqual(require('../src/dohsocks').dohStat.system, before);
+  });
+
   await test('сторож: проба TLS через переходник отличает работающий путь от молчащего', async () => {
     dohHealth.resetMemory();
     // молчащий upstream: SOCKS проходит, TLS-ответа нет
@@ -1264,6 +1274,57 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.ok(/SOCKS|TLS|HTTP/.test(r.why), r.why);
     await front.stop();
     silent.close();
+  });
+
+  await test('сторож: отказ одного сервиса обновляет только его DNS и не перезапускает общий конвейер', async () => {
+    const logs = [];
+    const refreshed = [];
+    let restarts = 0;
+    const targets = [
+      { id: 'youtube:web:www.youtube.com', name: 'YouTube', host: 'www.youtube.com', port: 1 },
+      { id: 'instagram:web:www.instagram.com', name: 'Instagram', host: 'www.instagram.com', port: 2 },
+      { id: 'whatsapp:web:web.whatsapp.com', name: 'WhatsApp', host: 'web.whatsapp.com', port: 3 },
+    ];
+    const fakeEngine = {
+      running: true,
+      restarting: false,
+      front: { resetState() { throw new Error('общий сброс не должен вызываться'); } },
+      healthTargets: () => targets,
+      refreshTargets: async (failed) => { refreshed.push(...failed.map((x) => x.host)); return true; },
+      softRestart: async () => (restarts++, true),
+      describeState: () => [],
+    };
+    const h = new Health({
+      engine: fakeEngine,
+      log: (m) => logs.push(m),
+      intervalMs: 20,
+      probe: async (_port, host) => ({ ok: host !== 'web.whatsapp.com', statusCode: 200, ms: 1, why: 'TCP timeout' }),
+    });
+    h.running = true;
+    h.schedule = () => {};
+    h.baseline = async () => true;
+    await h.round();
+    await h.round();
+    assert.deepStrictEqual(refreshed, ['web.whatsapp.com']);
+    assert.strictEqual(restarts, 0, 'WhatsApp failure must not restart YouTube/Instagram');
+    assert.strictEqual(h.streak['whatsapp:web:web.whatsapp.com'], 0, 'fresh DNS triggers a clean probe cycle');
+    assert.ok(logs.some((l) => l.includes('общий конвейер и рабочие сервисы не перезапускаются')));
+    h.stop();
+  });
+
+  await test('DNS: принудительное обновление hostname сбрасывает отрицательный кеш и обновляет сохранённые IP', async () => {
+    const { _test: state } = require('../src/dohsocks');
+    state.hostGood.delete('web.whatsapp.com');
+    const front = new DohSocks({
+      upstreamPort: 1,
+      doh: async () => ({ ips: ['192.0.2.81', '192.0.2.82'], ttl: 60 }),
+    });
+    front.hostFailUntil.set('web.whatsapp.com:443', Date.now() + 30000);
+    const ips = await front.refreshHost('web.whatsapp.com');
+    assert.deepStrictEqual(ips, ['192.0.2.81', '192.0.2.82']);
+    assert.strictEqual(front.hostFailUntil.has('web.whatsapp.com:443'), false);
+    assert.deepStrictEqual(state.hostGood.get('web.whatsapp.com').ips, ips);
+    await front.stop();
   });
 
   await test('сторож: интернет есть, все сервисы молчат два раунда подряд, запускается ступенчатое восстановление', async () => {
@@ -1300,6 +1361,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('DoH: сохранённый рабочий IP домена идёт перед новым DNS и переживает сброс временного состояния', async () => {
+    // Изолируем проверку от bad-IP/family/path и host-good состояния предыдущих тестов.
+    dohHealth.resetMemory();
     dohHealth.hostGood.clear();
     const front = new DohSocks({ upstreamPort: 1, known: { 'web.whatsapp.com': ['57.144.249.32'] } });
     const ips = await candidateIps('web.whatsapp.com', async () => ({ ips: ['157.240.205.60'], ttl: 60 }));

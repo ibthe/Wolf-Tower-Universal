@@ -196,7 +196,7 @@ class Health {
       if (failedTargets.length) {
         const reason = failedTargets.map((t) => `${t.name} (${t.host})`).join(', ');
         if (failedTargets.some((t) => this.streak[t.id] === 2)) this.dump('маршрут не отвечает: ' + reason);
-        await this.heal(reason);
+        await this.heal(reason, failedTargets);
         return;
       }
 
@@ -213,7 +213,7 @@ class Health {
       // молчат все сервисы при живом интернете
       const worst = Math.min(...targets.map((t) => this.streak[t.id]));
       if (worst === 2) this.dump('все сервисы молчат');
-      if (worst >= 2) await this.heal();
+      if (worst >= 2) await this.heal('все сервисы молчат', targets);
     } finally {
       this.busy = false;
       this.schedule(this.intervalMs);
@@ -225,18 +225,36 @@ class Health {
     for (const l of this.engine.describeState()) this.log('  ' + l);
   }
 
-  async heal(reason = 'сервисы не отвечают') {
+  async heal(reason = 'сервисы не отвечают', failedTargets = []) {
     const now = Date.now();
     if (this.gaveUp || now - this.lastHeal < this.healGapMs) return;
     this.lastHeal = now;
-    this.healLevel++;
     const engine = this.engine;
+
+    // First response is hostname-scoped DNS refresh. A TCP timeout to one Meta edge is not evidence
+    // that the shared ByeDPI process or the other two services are broken.
+    if (failedTargets.length && engine.refreshTargets) {
+      const refreshed = await engine.refreshTargets(failedTargets);
+      if (refreshed) {
+        const failedServices = new Set(failedTargets.map((t) => String(t.id).split(':')[0]));
+        const activeServices = new Set(engine.healthTargets().map((t) => String(t.id).split(':')[0]));
+        if (failedServices.size < activeServices.size) {
+          this.log('Автовосстановление: выполнена отдельная попытка обновить DNS отказавших узлов; общий конвейер и рабочие сервисы не перезапускаются');
+          for (const t of failedTargets) this.streak[t.id] = 0;
+          this.healLevel = 0;
+          return;
+        }
+        this.log('Автовосстановление: DNS-попытка завершена, но отказали все выбранные сервисы; перехожу к проверке общего конвейера');
+      }
+    }
+
+    this.healLevel++;
     if (this.healLevel === 1) {
       this.log('Автовосстановление, шаг 1: сброс состояния переходника и закрытие зависших соединений (' + reason + ')');
       if (engine.front) engine.front.resetState();
     } else if (this.healLevel <= 3) {
       this.log(`Автовосстановление, шаг ${this.healLevel}: перезапуск ByeDPI и переходника (${reason})`);
-      await engine.softRestart('сторож: сервисы не отвечают');
+      await engine.softRestart('сторож: все выбранные сервисы не отвечают');
     } else {
       this.gaveUp = true;
       this.log('Автовосстановление не помогло. Проблема не в зависании конвейера: скопируйте журнал (кнопка диагностики) и пришлите разработчику');

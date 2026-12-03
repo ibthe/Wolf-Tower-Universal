@@ -1,4 +1,3 @@
-const dns = require('dns');
 const https = require('https');
 const net = require('net');
 
@@ -16,12 +15,16 @@ const DOH_ENDPOINTS = [
   { host: '1.0.0.1', servername: 'cloudflare-dns.com', authority: 'cloudflare-dns.com', path: '/dns-query' },
   { host: '8.8.8.8', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
   { host: '8.8.4.4', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
+  // Independent resolver operator: useful when a provider returns a blocked/poisoned edge IP.
+  { host: '94.140.14.140', servername: 'unfiltered.adguard-dns.com', authority: 'unfiltered.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.14.141', servername: 'unfiltered.adguard-dns.com', authority: 'unfiltered.adguard-dns.com', path: '/resolve' },
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
-// Тогда следующий запрос уходит в "мёртвый" сокет, оба DoH-сервера "не отвечают", и берётся системный DNS с подменой.
+// Тогда следующий запрос уходит в "мёртвый" сокет. Системный DNS не используется: только DoH или проверенный кэш.
 const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
+const dnsSources = new Map(); // hostname -> resolver-specific A answers
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
 const cache = new Map(); // host -> { ips, exp }
 const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
@@ -77,11 +80,12 @@ function dohQuery(ep, name, timeoutMs) {
  * на остальные: разные серверы отдают разные адреса, а часть адресов провайдер может блокировать по IP
  * (например, у Instagram один адрес закрыт, а другой открывается).
  */
-function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
+function dohResolve(name, timeoutMs = 3000, graceMs = 900) {
   return new Promise((resolve, reject) => {
     let left = DOH_ENDPOINTS.length;
     let lastErr;
     const ips = [];
+    const resolvers = [];
     let ttl = Infinity;
     let timer = null;
     let done = false;
@@ -89,12 +93,13 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 });
+      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0, resolvers: resolvers.map((x) => ({ server: x.server, ips: [...x.ips] })) });
     };
     for (const ep of DOH_ENDPOINTS) {
       dohQuery(ep, name, timeoutMs).then(
         (r) => {
           ips.push(...r.ips);
+          resolvers.push({ server: ep.host, ips: [...r.ips] });
           ttl = Math.min(ttl, r.ttl);
           if (!timer) timer = setTimeout(finish, graceMs);
           if (--left === 0) finish();
@@ -109,7 +114,7 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
 }
 
 /**
- * IPv4-адреса домена: сначала DoH, при недоступности DoH системный DNS. Результат кэшируется.
+ * IPv4-адреса домена: только DoH; при недоступности используется проверенный stale-кэш, системный DNS запрещён.
  * @param {(name: string) => Promise<{ips: string[], ttl: number}>} [doh] подмена для тестов
  */
 async function resolve4(host, doh = dohResolve) {
@@ -123,6 +128,10 @@ async function resolve4(host, doh = dohResolve) {
     let res = null;
     try {
       res = await doh(key);
+      if (Array.isArray(res.resolvers) && res.resolvers.length) {
+        dnsSources.set(key, res.resolvers);
+        while (dnsSources.size > 200) dnsSources.delete(dnsSources.keys().next().value);
+      }
       dohStat.ok++;
       dohStat.lastOk = Date.now();
     } catch (e) {
@@ -132,15 +141,13 @@ async function resolve4(host, doh = dohResolve) {
       dohStat.lastErr = e && e.message ? e.message : String(e);
     }
     if (!res || !res.ips.length) {
-      // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
+      // Never silently fall back to the ISP/system resolver: that can return a filtered or poisoned edge.
       if (hit && Date.now() - hit.exp < STALE_MS) {
         dohStat.stale++;
         cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
         return hit.ips;
       }
-      dohStat.system++;
-      const list = await dns.promises.lookup(key, { family: 4, all: true });
-      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+      throw new Error('DoH недоступен; системный DNS отключён, чтобы не получать подменённые адреса');
     }
     const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
     cache.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
@@ -574,6 +581,33 @@ class DohSocks {
       [...this.servers.values()].map((srv) => new Promise((r) => srv.close(r)))
     );
     this.servers.clear();
+  }
+
+  /**
+   * Принудительно обновляет DNS одного hostname после отказа маршрута.
+   * Не перезапускает общий прокси и не сбрасывает здоровье других сервисов.
+   */
+  async refreshHost(host) {
+    const key = String(host || '').toLowerCase();
+    if (!key || net.isIP(key)) return [];
+    cache.delete(key);
+    for (const k of [...this.hostFailUntil.keys()]) if (k.startsWith(key + ':')) this.hostFailUntil.delete(k);
+    try {
+      const ips = await resolve4(key, this.doh);
+      if (ips.length) {
+        // Fresh DNS answers take precedence over stale learned addresses for this hostname.
+        hostGood.set(key, { ips: [...new Set(ips)].slice(0, 6), exp: Date.now() + HOST_GOOD_MS });
+        this.log(`DNS: принудительное обновление ${key}: ${ips.join(', ')}`);
+      }
+      const sources = dnsSources.get(key) || [];
+      if (sources.length) {
+        this.log('DNS-источники ' + key + ': ' + sources.map((x) => x.server + '=' + x.ips.join(',')).join('; '));
+      }
+      return ips;
+    } catch (e) {
+      this.log(`DNS: обновление ${key} не удалось: ${e.message}`);
+      return [];
+    }
   }
 
   /** Сброс накопленного состояния (запомненные "плохие" адреса и пути, кэш DNS) и закрытие всех соединений. */
