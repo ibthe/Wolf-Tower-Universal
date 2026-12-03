@@ -15,27 +15,30 @@ const { NativeEngineProcess, WinwsEngineProcess, effectiveDesktopEngine } = requ
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Маршруты для доменов, которым нужна отдельная стратегия:
- * - googlevideo и c.youtube.com: видеопотоки YouTube отделены от интерфейса;
- * - WhatsApp Web: HTTPS отделён от Noise-трафика WhatsApp-чата.
- * Для YouTube не используем безусловный OOB: в пользовательском журнале TCP-соединения
- * к CDN устанавливались, но TLS ClientHello не получал ни одного байта ответа. Пробуем
- * TLS record fragmentation + SNI-разбиение, не меняя стратегию интерфейса YouTube.
+ * Отдельные listeners нужны для изоляции соединений и fallback, но они обязаны использовать
+ * ту же выбранную/проверенную стратегию сервиса. Раньше здесь были жёстко зашиты chain-tlsrec
+ * для YouTube CDN и chain-oob для WhatsApp Web/CDN: автоподбор показывал одну стратегию,
+ * а реальные медиа-запросы шли через другую. Это делало результаты подбора недостоверными.
  */
 function buildRouteSpecs(selection) {
   const active = selection.filter((s) => s.strategy !== 'none');
   const routes = [];
-  if (active.some((s) => s.profile.id === 'youtube')) {
-    routes.push({ name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' });
+  const youtube = active.find((s) => s.profile.id === 'youtube');
+  if (youtube) {
+    routes.push({
+      name: 'YouTube video CDN (service strategy)',
+      domains: ['googlevideo.com', 'c.youtube.com'],
+      strategy: youtube.strategy,
+    });
   }
   const whatsapp = active.find((s) => s.profile.id === 'whatsapp');
   if (whatsapp) {
     // Сначала более узкое правило чата: routeFor использует первое совпадение.
     if (active.length > 1) {
-      routes.push({ name: 'WhatsApp chat (user strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: whatsapp.strategy });
+      routes.push({ name: 'WhatsApp chat (service strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: whatsapp.strategy });
     }
-    routes.push({ name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' });
-    routes.push({ name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' });
+    routes.push({ name: 'WhatsApp Web (service strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: whatsapp.strategy });
+    routes.push({ name: 'WhatsApp media/CDN (service strategy)', domains: ['whatsapp.net'], strategy: whatsapp.strategy });
   }
   return routes;
 }
