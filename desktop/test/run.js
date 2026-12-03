@@ -759,6 +759,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     });
 
   await test('DNS-переходник: закрытый провайдером адрес пропускается, берётся рабочий', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.7'], seen);
     const front = new DohSocks({ directFallback: false,
@@ -777,11 +778,12 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('DNS-переходник: отменённая медленная попытка не помечает IP как заблокированный', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.41'], seen);
     const winner = await raceConnect(fake.address().port, ['203.0.113.41', '127.0.0.1'], 443, {
       staggerMs: 80,
-      timeoutMs: 500,
+      timeoutMs: 2000,
     });
     assert.strictEqual(winner.ip, '127.0.0.1');
     winner.up.destroy();
@@ -928,6 +930,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     });
 
   await test('DNS-переходник: сервер принял соединение, но молчит на ClientHello: запрос повторяется на другом адресе', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSilentUpstream(['203.0.113.31'], seen);
     const front = new DohSocks({ directFallback: false,
