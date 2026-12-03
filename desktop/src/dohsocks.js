@@ -410,7 +410,8 @@ function resetMemory() {
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
-async function candidateIps(host, doh, lookup = dns.promises.lookup, doh6 = (name) => dohResolve(name, 3000, 250, null, 'AAAA')) {
+async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup, doh6 = null) {
+  const resolveAaaa = doh6 || (doh === dohResolve ? (name) => dohResolve(name, 3000, 250, null, 'AAAA') : async () => ({ ips: [], ttl: 0 }));
   const literal = String(host).split('%')[0];
   if (net.isIP(literal)) return [literal];
   const fam = familyOf(host);
@@ -418,7 +419,7 @@ async function candidateIps(host, doh, lookup = dns.promises.lookup, doh6 = (nam
   const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
   const [v4, v6] = await Promise.allSettled([
     resolve4(host, doh, lookup),
-    resolve6(host, doh6, lookup),
+    resolve6(host, resolveAaaa, lookup),
   ]);
   const ownRaw = v4.status === 'fulfilled' ? v4.value : [];
   const own6 = v6.status === 'fulfilled' ? v6.value : [];
@@ -573,7 +574,7 @@ class DohSocks {
     log = () => {},
     doh = dohResolve,
     lookup = dns.promises.lookup,
-    doh6 = (name) => dohResolve(name, 3000, 250, null, 'AAAA'),
+    doh6 = null,
     staggerMs = 1500,
     connectTimeoutMs = 8000,
     firstByteMs = 6000,
@@ -593,7 +594,7 @@ class DohSocks {
     this.log = log;
     this.doh = doh;
     this.lookup = lookup;
-    this.doh6 = doh6;
+    this.doh6 = doh6 || (doh === dohResolve ? (name) => dohResolve(name, 3000, 250, null, 'AAAA') : async () => ({ ips: [], ttl: 0 }));
     this.staggerMs = staggerMs;
     this.connectTimeoutMs = connectTimeoutMs;
     this.firstByteMs = firstByteMs;
