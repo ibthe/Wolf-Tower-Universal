@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, clipboard, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, clipboard, shell, powerMonitor } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./src/store');
@@ -11,6 +11,14 @@ const autoprobe = require('./src/autoprobe');
 const { buildReport } = require('./src/diag');
 
 if (process.env.WT_USER_DATA) app.setPath('userData', process.env.WT_USER_DATA);
+
+// Приложение живёт в трее с закрытым окном и при этом само пропускает через себя трафик браузера (SOCKS-переходник).
+// Chromium и macOS (App Nap) притормаживают таймеры и ввод-вывод скрытых приложений: прокси "замирает", а у пользователя
+// пропадают только заблокированные сайты. Отключаем троттлинг фоновых окон и таймеров. App Nap на macOS отключён
+// в Info.plist (NSAppSleepDisabled, см. package.json).
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 const smokeShot = process.env.WT_SMOKE_SHOT || '';
 if (!smokeShot && !app.requestSingleInstanceLock()) app.quit();
@@ -35,7 +43,7 @@ function appendLog(msg) {
   const t = new Date().toTimeString().slice(0, 8);
   const line = `${t} ${msg}`;
   logs.push(line);
-  if (logs.length > 300) logs.shift();
+  if (logs.length > 1000) logs.shift();
   if (win && !win.isDestroyed()) win.webContents.send('log', line);
 }
 
@@ -247,6 +255,21 @@ app.whenReady().then(async () => {
   }
 
   app.on('activate', showWindow);
+
+  // Сон, блокировка экрана и пробуждение попадают в журнал: сбой часто совпадает с ними. После пробуждения
+  // старые соединения мертвы, поэтому сторож внепланово проверяет связь.
+  try {
+    for (const [ev, text] of [
+      ['suspend', 'система засыпает'],
+      ['resume', 'пробуждение'],
+      ['lock-screen', 'экран заблокирован'],
+      ['unlock-screen', 'экран разблокирован'],
+    ]) {
+      powerMonitor.on(ev, () => engine && engine.running && engine.noteSystem(ev === 'resume' || ev === 'unlock-screen' ? ev : text));
+    }
+  } catch (_) {
+    /* powerMonitor недоступен: не критично */
+  }
 });
 
 app.on('second-instance', showWindow);
@@ -343,6 +366,7 @@ ipcMain.handle('diag:copy', () => {
     running: engine.running,
     engineMode: effectiveDesktopEngine(store, resourcesDir),
     logs,
+    state: engine.running ? engine.describeState() : [],
   });
   clipboard.writeText(text);
   return text.length;

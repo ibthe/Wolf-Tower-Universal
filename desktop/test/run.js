@@ -188,7 +188,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(instagramOnly, []);
     const whatsappOnly = buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]);
     assert.deepStrictEqual(whatsappOnly.map((r) => r.domains), [['whatsapp.com', 'wa.me'], ['whatsapp.net']]);
-    const router = new DohSocks({ upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
+    const router = new DohSocks({ directFallback: false, upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
     assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
     assert.strictEqual(router.routeFor('rr1---sn.c.youtube.com').name, 'YouTube video CDN (chain-tlsrec)');
     assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (chain-oob)');
@@ -526,19 +526,77 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       logs.length = 0;
       assert.strictEqual(await engine.start(), true, logs.join('\n'));
       const startLines = logs.filter((l) => l.includes('Запуск ByeDPI'));
-      assert.strictEqual(startLines.length, 2, startLines.join('\n'));
-      const main = startLines.find((l) => !l.includes('(WhatsApp)'));
-      const wa = startLines.find((l) => l.includes('(WhatsApp)'));
+      // основной ByeDPI + отдельные маршруты: видеоузлы YouTube, чат WhatsApp, WhatsApp Web, медиа WhatsApp
+      assert.strictEqual(startLines.length, 5, startLines.join('\n'));
+      const main = startLines.find((l) => l.startsWith('byedpi: '));
+      const wa = startLines.find((l) => l.includes('(WhatsApp chat'));
       assert(main.includes('--hosts') && !main.includes('whatsapp.com'), 'в основном ByeDPI нет группы WhatsApp');
-      assert(wa && !wa.includes('--hosts'), 'отдельный ByeDPI для WhatsApp работает без фильтра по SNI');
-      assert.strictEqual(engine.extra.length, 1);
+      assert(wa && !wa.includes('--hosts'), 'отдельный ByeDPI для чата WhatsApp работает без фильтра по SNI');
+      assert.strictEqual(engine.extra.length, 4);
+      assert.deepStrictEqual(Object.keys(engine.front.ports), ['youtube-video', 'youtube', 'instagram', 'whatsapp'], 'у каждого сервиса свой порт');
       await engine.stop();
       assert.strictEqual(engine.extra.length, 0, 'после остановки отдельные процессы закрыты');
       store.set('enabled', ['whatsapp']);
       logs.length = 0;
       assert.strictEqual(await engine.start(), true, logs.join('\n'));
-      assert.strictEqual(engine.extra.length, 0, 'один сервис: как раньше, один ByeDPI без фильтра');
+      assert.strictEqual(engine.extra.length, 2, 'один сервис WhatsApp: основной без фильтра и два маршрута (Web и медиа)');
       await engine.stop();
+    });
+    await test('движок: сквозной TLS через порт сервиса и реальный ByeDPI; перезапуск на тех же портах; упавший ByeDPI поднимается сам', async () => {
+      const tlsLib = require('tls');
+      const srv = tlsLib.createServer(
+        { key: fs.readFileSync(path.join(__dirname, 'fixtures', 'key.pem')), cert: fs.readFileSync(path.join(__dirname, 'fixtures', 'cert.pem')) },
+        (c) => {
+          c.on('error', () => {});
+          c.on('data', () => c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));
+        }
+      );
+      srv.on('tlsClientError', () => {});
+      await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+      const dest = srv.address().port;
+      const fetchVia = async (label) => {
+        const raw = await require('../src/probe').socks5Connect(engine.front.ports[label], '127.0.0.1', dest, 5000);
+        const t = tlsLib.connect({ socket: raw, servername: 'www.youtube.com', rejectUnauthorized: false });
+        await new Promise((res, rej) => (t.once('secureConnect', res), t.once('error', rej)));
+        t.write('GET / HTTP/1.1\r\nHost: x\r\n\r\n');
+        const body = await new Promise((res) => {
+          let d = '';
+          t.on('data', (x) => (d += x));
+          t.on('close', () => res(d));
+        });
+        return body.endsWith('ok');
+      };
+      let step = 'старт';
+      try {
+      store.set('enabled', ['youtube', 'instagram']);
+      store.set('strategy_youtube', 'chain-mix2');
+      logs.length = 0;
+      assert.strictEqual(await engine.start(), true, logs.join('\n'));
+      step = 'TLS youtube';
+      assert.ok(await fetchVia('youtube'), 'TLS через ByeDPI с цепочкой разрезов');
+      step = 'TLS instagram';
+      assert.ok(await fetchVia('instagram'));
+      const before = { ...engine.front.ports };
+      const pacBefore = engine.pac.content;
+      assert.strictEqual(await engine.softRestart('тест'), true, logs.join('\n'));
+      assert.deepStrictEqual(engine.front.ports, before, 'порты те же');
+      assert.strictEqual(engine.pac.content, pacBefore, 'PAC не менялся');
+      step = 'после перезапуска';
+      assert.ok(await fetchVia('youtube'), 'после перезапуска работает');
+      // убиваем основной ByeDPI: запросы не должны пропасть, а процесс должен подняться сам
+      const old = engine.bye;
+      old.proc.kill('SIGKILL');
+      step = 'ByeDPI убит';
+      for (let i = 0; i < 50 && (engine.bye === old || engine.restarting); i++) await new Promise((r) => setTimeout(r, 100));
+      assert.ok(engine.running && engine.bye !== old && !engine.bye.exited, 'ByeDPI поднят заново: ' + logs.slice(-6).join(' | '));
+      step = 'после самовосстановления';
+      assert.ok(await fetchVia('youtube'));
+      } catch (e) {
+        e.message += ' [шаг: ' + step + '] ' + logs.slice(-8).join(' | ');
+        throw e;
+      }
+      await engine.stop();
+      srv.close();
     });
     await engine.shutdown();
   } else {
@@ -573,7 +631,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       });
     });
     await new Promise((r) => fake.listen(0, '127.0.0.1', r));
-    const front = new DohSocks({ upstreamPort: fake.address().port, doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }) });
+    const front = new DohSocks({ directFallback: false, upstreamPort: fake.address().port, doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }) });
     await front.start();
     const answer = await new Promise((resolve, reject) => {
       const c = net.connect(front.port, '127.0.0.1');
@@ -646,7 +704,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: закрытый провайдером адрес пропускается, берётся рабочий', async () => {
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.7'], seen);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       doh: async () => ({ ips: ['203.0.113.7', '127.0.0.1'], ttl: 60 }),
@@ -713,7 +771,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: если адреса www закрыты, берутся адреса соседнего хоста Instagram', async () => {
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.8'], seen);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       doh: async (name) => {
@@ -733,7 +791,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: WhatsApp Web не использует IP-адреса Instagram', async () => {
     const seen = [];
     const fake = await fakeSocksUpstream([], seen);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       doh: async (name) => {
@@ -755,7 +813,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: чат WhatsApp (g.whatsapp.net) не получает чужие адреса Meta', async () => {
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.10'], seen);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       connectTimeoutMs: 400,
@@ -765,7 +823,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const answer = await viaFront(front, 'chat-a.whatsapp.net');
     await front.stop();
     fake.close();
-    assert.strictEqual(answer, 'fail:5');
+    assert.strictEqual(answer, 'fail:4');
     assert.deepStrictEqual(seen, ['203.0.113.10']);
   });
 
@@ -815,7 +873,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   await test('DNS-переходник: сервер принял соединение, но молчит на ClientHello: запрос повторяется на другом адресе', async () => {
     const seen = [];
     const fake = await fakeSilentUpstream(['203.0.113.31'], seen);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       firstByteMs: 400,
@@ -835,7 +893,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const seen = [];
     const fake = await fakeSilentUpstream(['203.0.113.32'], seen);
     const logs = [];
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: fake.address().port,
       staggerMs: 100,
       firstByteMs: 400,
@@ -857,7 +915,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const seenWa = [];
     const main = await fakeSocksUpstream([], seenMain);
     const wa = await fakeSocksUpstream([], seenWa);
-    const front = new DohSocks({
+    const front = new DohSocks({ directFallback: false,
       upstreamPort: main.address().port,
       routes: [{ name: 'WhatsApp', domains: ['whatsapp.com', 'whatsapp.net'], port: wa.address().port }],
       doh: async (name) => ({ ips: [/\.whatsapp\.(net|com)$/.test(name) ? '127.0.0.1' : '127.0.0.2'], ttl: 60 }),
@@ -889,6 +947,265 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const eq = { a: { ok: 3, latencySum: 300, kbpsSum: 300 }, b: { ok: 3, latencySum: 300, kbpsSum: 300 } };
     assert.deepStrictEqual(autoprobeMod.rank(eq, ['none', 'a', 'b'], 4).map((x) => x.strategy), ['a', 'b']);
     assert.deepStrictEqual(autoprobeMod.rank({}, candidates, 4), []);
+  });
+
+  // ---------------------------------------------------------------- устойчивость конвейера (macOS: "через время всё пропадает")
+  const { buildPacGroups } = require('../src/pac');
+  const { Health, probeVia } = require('../src/health');
+
+  // сокет-"сервер", который отвечает на TLS-подобный запрос эхом (имитация сервера за прямым путём)
+  const echoServer = async () => {
+    const srv = net.createServer((s) => {
+      s.on('error', () => {});
+      s.on('data', (x) => s.write(Buffer.concat([Buffer.from('direct:'), x])));
+    });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    return srv;
+  };
+  // клиент через переходник на произвольный порт назначения, шлёт TLS-подобный ClientHello
+  const viaFrontPort = (front, host, destPort, label) =>
+    new Promise((resolve, reject) => {
+      const c = net.connect(label ? front.ports[label] : front.port, '127.0.0.1');
+      let st = 0;
+      c.on('connect', () => c.write(Buffer.from([5, 1, 0])));
+      c.on('data', (d) => {
+        if (st === 0) {
+          st = 1;
+          const h = Buffer.from(host);
+          c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, h.length]), h, Buffer.from([destPort >> 8, destPort & 255])]));
+        } else if (st === 1) {
+          st = 2;
+          if (d[1] !== 0) return resolve('fail:' + d[1]), c.destroy();
+          c.write(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x05, 1, 2, 3, 4, 5]));
+        } else {
+          resolve(d.toString().replace(/[^ -~]/g, '.'));
+          c.destroy();
+        }
+      });
+      c.on('close', () => resolve('closed'));
+      c.on('error', reject);
+      setTimeout(() => reject(new Error('таймаут теста')), 9000);
+    });
+
+  await test('PAC: группы с отдельными портами, порядок групп, без DIRECT в конце списка прокси', () => {
+    const pac = buildPacGroups([
+      { domains: ['googlevideo.com'], port: 111 },
+      { domains: ['youtube.com'], port: 222 },
+      { domains: ['instagram.com'], port: 333 },
+    ]);
+    const ctx = { dnsDomainIs: (h, d) => h.endsWith(d) };
+    vm.runInNewContext(pac, ctx);
+    const f = (h) => ctx.FindProxyForURL('http://' + h + '/', h);
+    assert.strictEqual(f('rr1---sn-x.googlevideo.com'), 'SOCKS5 127.0.0.1:111; SOCKS 127.0.0.1:111');
+    assert(f('www.youtube.com').includes(':222') && f('i.instagram.com').includes(':333'));
+    assert.strictEqual(f('ru.wikipedia.org'), 'DIRECT');
+    for (const h of ['rr1.googlevideo.com', 'www.youtube.com', 'www.instagram.com']) assert(!/DIRECT/.test(f(h)), 'нет тихого перехода на DIRECT: ' + h);
+    assert.strictEqual(buildPacGroups([]).includes('SOCKS'), false);
+  });
+
+  await test('переходник: у каждой подписи свой порт, повторный запуск занимает прежние порты', async () => {
+    const front = new DohSocks({ directFallback: false, upstreamPort: 1, listeners: ['a', 'b', 'c'] });
+    await front.start();
+    const ports = { ...front.ports };
+    assert.strictEqual(new Set(Object.values(ports)).size, 3);
+    await front.stop();
+    const again = new DohSocks({ directFallback: false, upstreamPort: 1, listeners: ['a', 'b', 'c'] });
+    await again.start(ports);
+    assert.deepStrictEqual(again.ports, ports, 'PAC не придётся менять после перезапуска');
+    await again.stop();
+  });
+
+  await test('пути: свой ByeDPI маршрута молчит, основной отвечает: запрос обслужен запасным путём и запомнен', async () => {
+    dohHealth.resetMemory();
+    const seenRoute = [];
+    const seenMain = [];
+    const routeSrv = await fakeSilentUpstream(['203.0.113.50'], seenRoute); // свой путь молчит на этом адресе
+    const mainSrv = await fakeSilentUpstream([], seenMain); // основной отвечает
+    const logs = [];
+    const front = new DohSocks({
+      upstreamPort: mainSrv.address().port,
+      routes: [{ name: 'video', domains: ['googlevideo.com'], port: routeSrv.address().port, fallback: ['main'] }],
+      directFallback: false,
+      staggerMs: 100,
+      firstByteMs: 1500,
+      hedgeMs: 300,
+      log: (m) => logs.push(m),
+      doh: async () => ({ ips: ['203.0.113.50'], ttl: 60 }),
+    });
+    await front.start();
+    const t0 = Date.now();
+    const a1 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
+    const dt = Date.now() - t0;
+    assert.ok(a1.startsWith('ok:'), a1);
+    assert.ok(dt < 1400, 'ответ пришёл от запасного пути раньше таймаута молчащего: ' + dt);
+    assert.strictEqual(front.counters.hedgeWins, 1);
+    // второй запрос к тому же узлу сразу идёт запомненным путём, без ожидания
+    const t1 = Date.now();
+    const a2 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
+    assert.ok(a2.startsWith('ok:') && Date.now() - t1 < 600, 'запомненный путь: ' + (Date.now() - t1));
+    assert.strictEqual(dohHealth.pathGoodIp.get('203.0.113.50').id, 'main');
+    await front.stop();
+    routeSrv.close();
+    mainSrv.close();
+  });
+
+  await test('пути: молчат свой и основной ByeDPI, отвечает прямое соединение (узел внутри сети провайдера)', async () => {
+    dohHealth.resetMemory();
+    const direct = await echoServer();
+    const dport = direct.address().port;
+    const silentA = await fakeSilentUpstream(['127.0.0.1'], []);
+    const silentB = await fakeSilentUpstream(['127.0.0.1'], []);
+    const front = new DohSocks({
+      upstreamPort: silentB.address().port,
+      routes: [{ name: 'video', domains: ['googlevideo.com'], port: silentA.address().port, fallback: ['main', 'direct'] }],
+      staggerMs: 100,
+      firstByteMs: 2500,
+      hedgeMs: 250,
+      doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }),
+    });
+    await front.start();
+    const t0 = Date.now();
+    const a = await viaFrontPort(front, 'rr1---sn-aaa.googlevideo.com', dport);
+    assert.ok(a.startsWith('direct:'), a);
+    assert.ok(Date.now() - t0 < 2400, 'прямой путь выиграл до таймаута молчащих: ' + (Date.now() - t0));
+    assert.strictEqual(front.counters.directWins, 1);
+    // группа googlevideo запомнила прямой путь: новый узел той же группы идёт напрямую сразу
+    assert.strictEqual(dohHealth.pathGoodGroup.get('video').id, 'direct');
+    const t1 = Date.now();
+    const b = await viaFrontPort(front, 'rr9---sn-bbb.googlevideo.com', dport);
+    assert.ok(b.startsWith('direct:') && Date.now() - t1 < 500, 'сразу напрямую: ' + (Date.now() - t1));
+    await front.stop();
+    for (const x of [direct, silentA, silentB]) x.close();
+  });
+
+  await test('пути: если ответили сразу, запасные соединения не открываются', async () => {
+    dohHealth.resetMemory();
+    const seenMain = [];
+    const mainSrv = await fakeSilentUpstream([], seenMain);
+    const direct = await echoServer();
+    let directHits = 0;
+    direct.on('connection', () => directHits++);
+    const front = new DohSocks({ upstreamPort: mainSrv.address().port, staggerMs: 100, hedgeMs: 400, doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }) });
+    await front.start();
+    const a = await viaFrontPort(front, 'www.instagram.com', direct.address().port);
+    await new Promise((r) => setTimeout(r, 700));
+    assert.ok(a.startsWith('ok:'), a);
+    assert.strictEqual(directHits, 0, 'прямой путь не трогали');
+    assert.strictEqual(seenMain.length, 1);
+    await front.stop();
+    mainSrv.close();
+    direct.close();
+  });
+
+  await test('переходник: простаивающие и зависшие соединения закрываются, сводка и причины в журнале', async () => {
+    dohHealth.resetMemory();
+    // сервер принимает соединение, отвечает один раз, а дальше молчит на запросы (заморозка после рукопожатия)
+    const frozen = net.createServer((s) => {
+      s.on('error', () => {});
+      let n = 0;
+      s.on('data', (x) => {
+        if (n++ === 0) s.write(Buffer.concat([Buffer.from('ok:'), x]));
+      });
+    });
+    await new Promise((r) => frozen.listen(0, '127.0.0.1', r));
+    const logs = [];
+    const front = new DohSocks({ upstreamPort: 1, directFallback: true, stallMs: 300, idleMs: 60000, tickMs: 100, log: (m) => logs.push(m), doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }) });
+    await front.start();
+    const closed = await new Promise((resolve, reject) => {
+      const c = net.connect(front.port, '127.0.0.1');
+      let st = 0;
+      c.on('connect', () => c.write(Buffer.from([5, 1, 0])));
+      c.on('data', (d) => {
+        if (st === 0) {
+          st = 1;
+          const h = Buffer.from('frozen.example');
+          const pt = frozen.address().port;
+          c.write(Buffer.concat([Buffer.from([5, 1, 0, 3, h.length]), h, Buffer.from([pt >> 8, pt & 255])]));
+        } else if (st === 1) {
+          st = 2;
+          c.write(Buffer.from([0x16, 0x03, 0x01, 0x00, 0x05, 1, 2, 3, 4, 5]));
+        } else if (st === 2) {
+          st = 3; // получили первый ответ, теперь шлём запрос, на который ответа не будет
+          setTimeout(() => c.write('GET /'), 50);
+        }
+      });
+      c.on('close', () => resolve(true));
+      c.on('error', reject);
+      setTimeout(() => resolve(false), 6000);
+    });
+    // порог "клиент замолчал 30 с" в tick() фиксирован, поэтому проверяем сам механизм через подмену времени записи
+    assert.strictEqual(typeof front.snapshot().total, 'number');
+    for (const r of front.conns.values()) {
+      r.lastUp = Date.now() - 35000; // клиент отправил запрос 35 с назад
+      r.lastDown = Date.now() - 40000; // сервер молчит дольше
+      r.t0 = Date.now() - 41000;
+    }
+    await new Promise((r) => setTimeout(r, 600));
+    assert.strictEqual(front.conns.size, 0, 'зависшее соединение закрыто сторожем');
+    assert.ok(logs.some((l) => l.includes('зависло')), logs.join('\n'));
+    assert.ok(front.counters.killedStalled >= 1);
+    await front.stop();
+    frozen.close();
+    void closed;
+  });
+
+  await test('DoH: при недоступном DoH берутся прежние адреса из кэша, а не подменённый системный DNS', async () => {
+    dohHealth.resetMemory();
+    let fail = false;
+    const doh = async () => {
+      if (fail) throw new Error('DoH недоступен');
+      return { ips: ['198.51.100.9'], ttl: 1 };
+    };
+    assert.deepStrictEqual(await resolve4('stale.example', doh), ['198.51.100.9']);
+    dohHealth.cache.get('stale.example').exp = Date.now() - 1000; // TTL истёк
+    fail = true;
+    assert.deepStrictEqual(await resolve4('stale.example', doh), ['198.51.100.9'], 'запасной адрес из кэша');
+  });
+
+  await test('сторож: проба TLS через переходник отличает работающий путь от молчащего', async () => {
+    dohHealth.resetMemory();
+    // молчащий upstream: SOCKS проходит, TLS-ответа нет
+    const silent = await fakeSilentUpstream(['127.0.0.1'], []);
+    const front = new DohSocks({ upstreamPort: silent.address().port, directFallback: false, firstByteMs: 500, hedgeMs: 100, staggerMs: 50, doh: async () => ({ ips: ['127.0.0.1'], ttl: 60 }) });
+    await front.start();
+    const r = await probeVia(front.port, 'www.youtube.com', 1500);
+    assert.strictEqual(r.ok, false);
+    assert.ok(/SOCKS|TLS/.test(r.why), r.why);
+    await front.stop();
+    silent.close();
+  });
+
+  await test('сторож: интернет есть, все сервисы молчат два раунда подряд, запускается ступенчатое восстановление', async () => {
+    const logs = [];
+    let resets = 0;
+    let restarts = 0;
+    const fakeEngine = {
+      running: true,
+      restarting: false,
+      front: { resetState: () => resets++ },
+      healthTargets: () => [{ id: 'youtube', name: 'YouTube', host: 'h', port: 1 }],
+      softRestart: async () => (restarts++, true),
+      describeState: () => ['состояние'],
+    };
+    const h = new Health({ engine: fakeEngine, log: (m) => logs.push(m), intervalMs: 20 });
+    h.running = true;
+    h.baseline = async () => true;
+    // подмена пробы: замещаем через модуль нельзя, поэтому проверяем только решение по streak
+    h.streak = { youtube: 2 };
+    h.lastHeal = 0;
+    await h.heal();
+    assert.strictEqual(resets, 1);
+    h.lastHeal = 0;
+    await h.heal();
+    assert.strictEqual(restarts, 1);
+    h.lastHeal = 0;
+    await h.heal();
+    h.lastHeal = 0;
+    await h.heal();
+    assert.ok(h.gaveUp && logs.some((l) => l.includes('Автовосстановление не помогло')));
+    h.lastHeal = 0;
+    await h.heal();
+    assert.strictEqual(restarts, 2, 'после отказа больше не перезапускает');
   });
 
   console.log(results.join('\n'));

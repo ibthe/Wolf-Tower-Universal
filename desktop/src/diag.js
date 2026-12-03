@@ -1,7 +1,7 @@
 const os = require('os');
 
 /** Текст диагностики для поддержки. Без IP-адресов, трафика и самого ключа. */
-function buildReport({ version, config, enabled, strategyFor, probeReport, port, running, logs, engineMode = 'byedpi' }) {
+function buildReport({ version, config, enabled, strategyFor, probeReport, port, running, logs, engineMode = 'byedpi', state = [] }) {
   const lines = [];
   lines.push(`Wolf Tower ${version} (компьютер)`);
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
@@ -21,7 +21,8 @@ function buildReport({ version, config, enabled, strategyFor, probeReport, port,
     lines.push(`- ${p.name}: ${enabled.includes(p.id) ? 'вкл' : 'выкл'}, стратегия ${strategyFor(p.id)}`);
   }
   if (probeReport) lines.push('', 'Последний подбор:', probeReport);
-  lines.push('', 'Лог (последние строки):', ...logs.slice(-40));
+  if (state.length) lines.push('', 'Состояние конвейера:', ...state.map((l) => '  ' + l));
+  lines.push('', 'Лог (последние строки):', ...logs.slice(-120));
   return lines.join('\n');
 }
 

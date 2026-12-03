@@ -166,6 +166,28 @@ async function check(pacUrl) {
   return { ok: true, detail: '' };
 }
 
+/**
+ * Быстрая проверка без прав администратора (для сторожа): стоит ли в системе наш PAC прямо сейчас.
+ * macOS: один вызов scutil вместо networksetup по каждой службе. Заодно сообщает о ручных прокси, они могут мешать.
+ */
+async function quickCheck(pacUrl) {
+  try {
+    if (process.platform === 'darwin') {
+      const { stdout } = await run('scutil', ['--proxy'], { timeout: 5000 });
+      const en = /ProxyAutoConfigEnable\s*:\s*(\d)/.exec(stdout);
+      const url = /ProxyAutoConfigURLString\s*:\s*(\S+)/.exec(stdout);
+      const on = !!en && en[1] === '1';
+      const manual = ['HTTPEnable', 'HTTPSEnable', 'SOCKSEnable'].filter((k) => new RegExp(k + '\\s*:\\s*1').test(stdout));
+      const ok = on && !!url && url[1] === pacUrl;
+      return { ok, detail: ok ? '' : on ? 'PAC ' + (url ? url[1] : 'без адреса') : 'автонастройка прокси выключена', manual };
+    }
+    const r = await check(pacUrl);
+    return { ...r, manual: [] };
+  } catch (e) {
+    return { ok: true, detail: 'не удалось проверить: ' + e.message, manual: [] };
+  }
+}
+
 /** Возвращает прежние настройки прокси. */
 async function restore(store, log) {
   if (!store.get('sysproxyInstalled', false)) return;
@@ -199,4 +221,4 @@ async function cleanupStale(store, log) {
   }
 }
 
-module.exports = { install, check, restore, cleanupStale, run, sq, parseRegValue, parseAutoProxy };
+module.exports = { install, check, quickCheck, restore, cleanupStale, run, sq, parseRegValue, parseAutoProxy };

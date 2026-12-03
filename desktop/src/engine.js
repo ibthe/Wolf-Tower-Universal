@@ -7,6 +7,9 @@ const { buildGroups, enabledIds, supported, BASE, forName } = require('./profile
 const { PacServer } = require('./pac');
 const { DohSocks } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
+const { Health } = require('./health');
+
+const VIDEO_DOMAINS = ['googlevideo.com', 'c.youtube.com'];
 const { NativeEngineProcess, WinwsEngineProcess, effectiveDesktopEngine } = require('./native-engines');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -214,6 +217,10 @@ class Engine extends EventEmitter {
     this.socksPort = 0;
     this.nativeProc = null;
     this.winwsProc = null;
+    this.spec = null; // параметры запуска ByeDPI и маршрутов (для перезапуска на тех же портах)
+    this.restarting = false;
+    this.crashes = [];
+    this.health = new Health({ engine: this, log: (m) => this.log(m) });
   }
 
   log(msg) {
@@ -258,6 +265,30 @@ class Engine extends EventEmitter {
       return this.startNative(activeSelection, engineMode);
     }
     this.log('Стратегии: ' + sel.map((s) => `${s.profile.name}=${s.strategy}`).join(', '));
+    return this.startByedpi(sel);
+  }
+
+  /** Подписи входных портов переходника: видеоузлы YouTube отдельно, затем по порту на каждый сервис. */
+  listenerLabels(sel) {
+    const labels = [];
+    if (sel.some((s) => s.profile.id === 'youtube')) labels.push('youtube-video');
+    for (const s of sel) labels.push(s.profile.id);
+    return labels;
+  }
+
+  /**
+   * Группы PAC: у каждого сервиса свой порт SOCKS. Браузер считает соединения и сбои отдельно по каждому адресу
+   * прокси: так перегруженные или молчащие видеоузлы YouTube не занимают лимит (Chrome: 32 соединения на прокси)
+   * Instagram и WhatsApp и не заставляют браузер считать прокси \"плохим\" для всех сервисов сразу.
+   */
+  pacGroups(sel, ports) {
+    const groups = [];
+    if (ports['youtube-video']) groups.push({ domains: VIDEO_DOMAINS, port: ports['youtube-video'] });
+    for (const s of sel) groups.push({ domains: s.profile.domains, port: ports[s.profile.id] || this.front.port });
+    return groups;
+  }
+
+  async startByedpi(sel) {
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
     // домены сервиса по имени (имя известно до подключения, в отличие от трафика без SNI).
@@ -269,33 +300,31 @@ class Engine extends EventEmitter {
     const port = (await canListen(preferred)) ? preferred : await freePort();
     if (port !== preferred) this.log(`Порт ${preferred} занят, используется ${port}`);
 
-    const bye = new ByeDpi(this.bin);
-    bye.on('log', (l) => this.log('byedpi: ' + l));
-    if (!(await bye.start(port, [...BASE, ...args]))) return false;
-    this.bye = bye;
-
-    const routes = [];
-    for (const spec of buildRouteSpecs(sel)) {
-      const dport = await freePort();
-      const extra = new ByeDpi(this.bin);
-      extra.on('log', (l) => this.log(`byedpi (${spec.name}): ` + l));
-      if (!(await extra.start(dport, [...BASE, ...forName(spec.strategy)]))) {
-        this.log(`Не удалось запустить отдельный маршрут ${spec.name}`);
-        await this.stopExtras();
-        await bye.stop();
-        this.bye = null;
-        return false;
-      }
-      this.extra.push(extra);
-      routes.push({ name: spec.name, domains: spec.domains.map((x) => x.toLowerCase()), port: dport });
+    this.spec = {
+      sel,
+      port,
+      args: [...BASE, ...args],
+      extras: buildRouteSpecs(sel).map((r) => ({
+        name: r.name,
+        domains: r.domains.map((x) => x.toLowerCase()),
+        args: [...BASE, ...forName(r.strategy)],
+        // Видеоузлы YouTube: если свой путь молчит, пробуем основной ByeDPI, затем напрямую. Остальным только напрямую.
+        fallback: r.domains.includes('googlevideo.com') ? ['main', 'direct'] : ['direct'],
+        port: 0,
+      })),
+    };
+    if (!(await this.launchByedpi())) {
+      this.spec = null;
+      return false;
     }
+    const bye = this.bye;
 
     // Браузер ходит не прямо в ByeDPI, а через переходник: он сам определяет адрес домена через DNS-over-HTTPS.
     // Системный DNS провайдера часто режет или подменяет адреса (в журнале: "byedpi: not resolved: ..."), а ByeDPI
     // использует именно его.
-    const front = new DohSocks({ upstreamPort: port, routes, log: (m) => this.log(m) });
+    let front;
     try {
-      await front.start();
+      front = await this.launchFront({});
     } catch (e) {
       this.log('Не удалось запустить DNS-переходник: ' + e.message);
       await this.stopExtras();
@@ -303,12 +332,13 @@ class Engine extends EventEmitter {
       this.bye = null;
       return false;
     }
-    this.front = front;
-    this.socksPort = front.port;
 
     try {
       await this.pac.start();
-      this.pac.update(sel.flatMap((s) => s.profile.domains), front.port);
+      this.pac.onFetch = (n, since) => {
+        if (n <= 3) this.log(`PAC запрошен системой или браузером (${n}-й раз)`);
+      };
+      this.pac.updateGroups(this.pacGroups(sel, front.ports));
       // Ставим PAC не по флагу, а по факту: порт PAC-сервера меняется при каждом запуске программы, а настройки
       // системы могли остаться от прошлого сеанса или быть не применены (отменён запрос пароля).
       let state = await sysproxy.check(this.pac.url);
@@ -328,36 +358,150 @@ class Engine extends EventEmitter {
       return false;
     }
 
-    for (const x of this.extra) {
-      x.on('exit', () => {
-        if (this.running && this.bye === bye) {
-          this.log('Отдельный ByeDPI остановился неожиданно, защита выключена');
-          this.running = false;
-          this.pac.update([], 0);
-          this.stopFront();
-          this.stopExtras();
-          bye.stop();
-          this.bye = null;
-          this.emit('changed');
-        }
-      });
-    }
-
-    bye.on('exit', () => {
-      if (this.bye === bye && this.running) {
-        this.log('ByeDPI остановился неожиданно, защита выключена');
-        this.running = false;
-        this.pac.update([], 0);
-        this.stopFront();
-        this.stopExtras();
-        this.bye = null;
-        this.emit('changed');
-      }
-    });
     this.running = true;
-    this.log(`Защита включена. SOCKS5 127.0.0.1:${front.port} (DNS через DoH) -> ByeDPI :${port}`);
+    const ports = Object.entries(front.ports).map(([k, v]) => `${k}:${v}`).join(' ');
+    this.log(`Защита включена. SOCKS5 127.0.0.1 [${ports}] (DNS через DoH) -> ByeDPI :${port}`);
+    this.health.start();
     this.emit('changed');
     return true;
+  }
+
+  /** Запускает основной ByeDPI и отдельные ByeDPI маршрутов по this.spec. true, если все поднялись. */
+  async launchByedpi() {
+    const spec = this.spec;
+    const bye = new ByeDpi(this.bin);
+    bye.on('log', (l) => this.log('byedpi: ' + l));
+    if (!(await bye.start(spec.port, spec.args))) return false;
+    this.bye = bye;
+    for (const e of spec.extras) {
+      const extra = new ByeDpi(this.bin);
+      extra.on('log', (l) => this.log(`byedpi (${e.name}): ` + l));
+      const dport = e.port && (await canListen(e.port)) ? e.port : await freePort();
+      if (!(await extra.start(dport, e.args))) {
+        this.log(`Не удалось запустить отдельный маршрут ${e.name}`);
+        await this.stopExtras();
+        await bye.stop();
+        this.bye = null;
+        return false;
+      }
+      e.port = dport;
+      this.extra.push(extra);
+    }
+    const onExit = (what) => () => {
+      if (this.restarting || !this.running || this.bye !== bye) return;
+      this.onUnexpectedExit(what);
+    };
+    bye.on('exit', onExit('ByeDPI'));
+    for (const x of this.extra) x.on('exit', onExit('Отдельный ByeDPI'));
+    return true;
+  }
+
+  /** Поднимает переходник. prevPorts: порты, которые нужно занять снова (чтобы не менять PAC). */
+  async launchFront(prevPorts) {
+    const spec = this.spec;
+    const front = new DohSocks({
+      upstreamPort: spec.port,
+      routes: spec.extras.map((e) => ({ name: e.name, domains: e.domains, port: e.port, fallback: e.fallback })),
+      listeners: this.listenerLabels(spec.sel),
+      log: (m) => this.log(m),
+    });
+    await front.start(prevPorts);
+    this.front = front;
+    this.socksPort = front.port;
+    return front;
+  }
+
+  /** Перезапуск ByeDPI и переходника на тех же портах, PAC и системные настройки не трогаются. */
+  async softRestart(reason) {
+    if (!this.spec || this.restarting || !this.running) return false;
+    this.restarting = true;
+    this.log('Перезапуск конвейера: ' + reason);
+    try {
+      const prev = this.front ? { ...this.front.ports } : {};
+      await this.stopFront();
+      await this.stopExtras();
+      if (this.bye) {
+        const b = this.bye;
+        this.bye = null;
+        await b.stop();
+      }
+      if (!(await this.launchByedpi())) throw new Error('ByeDPI не запустился');
+      const front = await this.launchFront(prev);
+      if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
+        this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
+        this.log('Порты переходника изменились, PAC обновлён');
+      }
+      this.log('Конвейер перезапущен');
+      return true;
+    } catch (e) {
+      this.log('Перезапуск не удался: ' + e.message);
+      return false;
+    } finally {
+      this.restarting = false;
+    }
+  }
+
+  /** Процесс ByeDPI умер сам: пробуем поднять заново (не чаще 3 раз за 5 минут), иначе выключаем защиту. */
+  async onUnexpectedExit(what) {
+    this.log(`${what} остановился неожиданно`);
+    const now = Date.now();
+    this.crashes = this.crashes.filter((t) => now - t < 5 * 60 * 1000);
+    this.crashes.push(now);
+    if (this.crashes.length <= 3 && (await this.softRestart(`${what} завершился сам`))) return;
+    this.log('Не удалось восстановить, защита выключена');
+    this.running = false;
+    this.health.stop();
+    this.pac.update([], 0);
+    await this.stopFront();
+    await this.stopExtras();
+    if (this.bye) {
+      const b = this.bye;
+      this.bye = null;
+      await b.stop();
+    }
+    this.emit('changed');
+  }
+
+  /** Что проверять сторожу: по узлу на каждый сервис со своей стратегией, через порт этого сервиса. */
+  healthTargets() {
+    if (!this.spec || !this.front) return [];
+    return this.spec.sel
+      .filter((s) => s.strategy !== 'none' && s.profile.probeHosts.length)
+      .map((s) => ({
+        id: s.profile.id,
+        name: s.profile.name,
+        host: s.profile.probeHosts[0],
+        port: this.front.ports[s.profile.id] || this.front.port,
+      }));
+  }
+
+  /** Состояние для журнала в момент сбоя. */
+  describeState() {
+    const out = [];
+    const alive = (b) => (b && !b.exited ? 'работает' : 'НЕ работает');
+    out.push(`ByeDPI основной: ${alive(this.bye)}; отдельных: ${this.extra.length}, из них работают ${this.extra.filter((x) => !x.exited).length}`);
+    if (this.front) {
+      const sn = this.front.snapshot();
+      const per = Object.entries(sn.byLabel).map(([k, v]) => `${k}=${v.n}${v.stalled ? '(без ответа ' + v.stalled + ')' : ''}`).join(' ') || 'нет';
+      out.push(`Соединения: ${sn.total} (${per}); самое старое ${Math.round(sn.oldestMs / 1000)} с`);
+      out.push(`Порты: ${Object.entries(sn.ports).map(([k, v]) => `${k}:${v}`).join(' ')}`);
+      const c = sn.counters;
+      out.push(`Счётчики: принято ${this.front.seq}, без ответа ${c.silent}, выиграли запасные пути ${c.hedgeWins} (напрямую ${c.directWins}), закрыто за простой ${c.killedIdle}, за зависание ${c.killedStalled}`);
+      const d = sn.doh;
+      const ago = (t) => (t ? Math.round((Date.now() - t) / 1000) + ' с назад' : 'не было');
+      out.push(`DoH: успешно ${d.ok}, ошибок ${d.fail}${d.lastErr ? ' (' + d.lastErr + ')' : ''}, последний успех ${ago(d.lastOk)}, из кэша про запас ${d.stale}, системный DNS ${d.system}`);
+    }
+    out.push(`PAC запрошен ${this.pac.fetches} раз, последний ${this.pac.lastFetch ? Math.round((Date.now() - this.pac.lastFetch) / 1000) + ' с назад' : 'никогда'}`);
+    out.push(`Максимальная задержка цикла событий: ${this.health.maxLag} мс`);
+    sysproxy.quickCheck(this.pac.url).then((r) => this.log('  Системный прокси: ' + (r.ok ? 'наш PAC активен' : 'ИЗМЕНЁН: ' + r.detail) + (r.manual && r.manual.length ? '; заданы ручные прокси: ' + r.manual.join(', ') : '')));
+    return out;
+  }
+
+  /** Событие системы (сон, пробуждение, блокировка экрана): в журнал и внеочередная проверка связи. */
+  noteSystem(name) {
+    const text = { resume: 'пробуждение после сна', 'unlock-screen': 'экран разблокирован' }[name] || name;
+    this.log('Система: ' + text);
+    if (name === 'resume' || name === 'unlock-screen') this.health.kick(5000);
   }
 
   /** Windows winws работает на уровне пакетов через WinDivert, без локального SOCKS/PAC. */
@@ -467,6 +611,7 @@ class Engine extends EventEmitter {
   async stop() {
     const wasRunning = this.running || this.bye || this.nativeProc || this.winwsProc;
     this.running = false;
+    this.health.stop();
     this.pac.update([], 0);
     await this.stopFront();
     await this.stopExtras();
