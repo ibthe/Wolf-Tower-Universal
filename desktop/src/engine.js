@@ -15,34 +15,44 @@ const { NativeEngineProcess, WinwsEngineProcess, effectiveDesktopEngine } = requ
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * Отдельные listeners нужны для изоляции соединений и fallback, но они обязаны использовать
- * ту же выбранную/проверенную стратегию сервиса. Раньше здесь были жёстко зашиты chain-tlsrec
- * для YouTube CDN и chain-oob для WhatsApp Web/CDN: автоподбор показывал одну стратегию,
- * а реальные медиа-запросы шли через другую. Это делало результаты подбора недостоверными.
+ * Отдельные маршруты сохраняют проверенные транспортные цепочки:
+ * - YouTube video CDN: TLS-record + длинное SNI-разбиение;
+ * - WhatsApp Web/media: OOB + длинное SNI-разбиение;
+ * - WhatsApp chat: отдельная стратегия пользователя (Noise без SNI).
+ * Не переносим стратегию чата на Web/CDN: это разные протоколы и точки отказа.
  */
 function buildRouteSpecs(selection) {
   const active = selection.filter((s) => s.strategy !== 'none');
   const routes = [];
-  const youtube = active.find((s) => s.profile.id === 'youtube');
-  if (youtube) {
+  if (active.some((s) => s.profile.id === 'youtube')) {
     routes.push({
-      name: 'YouTube video CDN (service strategy)',
+      name: 'YouTube video CDN (chain-tlsrec)',
       domains: ['googlevideo.com', 'c.youtube.com'],
-      strategy: youtube.strategy,
+      strategy: 'chain-tlsrec',
     });
   }
   const whatsapp = active.find((s) => s.profile.id === 'whatsapp');
   if (whatsapp) {
-    // Сначала более узкое правило чата: routeFor использует первое совпадение.
     if (active.length > 1) {
-      routes.push({ name: 'WhatsApp chat (service strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: whatsapp.strategy });
+      routes.push({
+        name: 'WhatsApp chat (selected strategy)',
+        domains: ['g.whatsapp.net', 's.whatsapp.net'],
+        strategy: whatsapp.strategy,
+      });
     }
-    routes.push({ name: 'WhatsApp Web (service strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: whatsapp.strategy });
-    routes.push({ name: 'WhatsApp media/CDN (service strategy)', domains: ['whatsapp.net'], strategy: whatsapp.strategy });
+    routes.push({
+      name: 'WhatsApp Web (chain-oob)',
+      domains: ['whatsapp.com', 'wa.me'],
+      strategy: 'chain-oob',
+    });
+    routes.push({
+      name: 'WhatsApp media/CDN (chain-oob)',
+      domains: ['whatsapp.net'],
+      strategy: 'chain-oob',
+    });
   }
   return routes;
 }
-
 function binaryPath(resourcesDir) {
   const name = process.platform === 'win32' ? 'ciadpi.exe' : 'ciadpi';
   return path.join(resourcesDir, 'bin', process.platform, name);
