@@ -115,7 +115,8 @@ recover() {
             *macos-utun-supervisor.sh*supervise*)
               kill -TERM "$spid" 2>/dev/null || true
               sleep 2
-              kill -KILL "$spid" 2>/dev/null || true
+              cmd="$(ps -p "$spid" -o command= 2>/dev/null || true)"
+              case "$cmd" in *macos-utun-supervisor.sh*supervise*) kill -KILL "$spid" 2>/dev/null || true ;; esac
               ;;
           esac
         fi
