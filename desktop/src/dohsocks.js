@@ -284,6 +284,8 @@ const PATH_GOOD_MS = 30 * 60 * 1000;
 const pathBad = new Map(); // "ip|путь" -> время, до которого путь считаем молчащим
 const pathGoodIp = new Map(); // ip -> { id, exp }
 const pathGoodGroup = new Map(); // группа хостов -> { id, exp }
+const HOST_GOOD_MS = 7 * 24 * 60 * 60 * 1000;
+const hostGood = new Map(); // host -> { ips: [IPv4], exp }: IPs that actually returned application data
 
 const markPathBad = (ip, id) => pathBad.set(ip + '|' + id, Date.now() + PATH_BAD_MS);
 const isPathBad = (ip, id) => (pathBad.get(ip + '|' + id) || 0) > Date.now();
@@ -321,11 +323,13 @@ function resetMemory() {
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
 async function candidateIps(host, doh) {
   const fam = familyOf(host);
+  const remembered = hostGood.get(host.toLowerCase());
+  const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
   let ownRaw = [];
   try {
     ownRaw = await resolve4(host, doh);
   } catch (e) {
-    if (!fam) throw e;
+    if (!fam && !rememberedIps.length) throw e;
   }
   let out;
   if (fam) {
@@ -342,6 +346,8 @@ async function candidateIps(host, doh) {
   } else {
     out = [...byHealth(ownRaw).slice(0, 4)];
   }
+  // Сначала адреса, с которых именно этот hostname уже отдавал данные; DNS может вернуть мёртвый edge.
+  out = [...rememberedIps, ...out];
   const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
   return list.slice(0, 6);
@@ -484,6 +490,8 @@ class DohSocks {
     idleMs = 15 * 60 * 1000,
     stallMs = 120 * 1000,
     tickMs = 30 * 1000,
+    known = null,
+    onKnown = null,
   }) {
     this.upstreamPort = upstreamPort;
     this.routes = routes;
@@ -500,6 +508,19 @@ class DohSocks {
     this.idleMs = idleMs;
     this.stallMs = stallMs;
     this.tickMs = tickMs;
+    this.onKnown = onKnown;
+    this.knownTimer = null;
+    this.recentHealthy = new Map(); // label -> [{ host, ip, at }], real hosts observed on successful traffic
+    if (known && typeof known === 'object') {
+      for (const [h, ips] of Object.entries(known)) {
+        if (!Array.isArray(ips)) continue;
+        const key = h.toLowerCase();
+        const prior = hostGood.get(key);
+        const valid = ips.filter((ip) => net.isIP(ip) === 4).slice(0, 3);
+        const merged = [...(prior && prior.exp > Date.now() ? prior.ips : []), ...valid];
+        if (merged.length) hostGood.set(key, { ips: [...new Set(merged)].slice(0, 3), exp: Date.now() + HOST_GOOD_MS });
+      }
+    }
     this.servers = new Map(); // подпись -> net.Server
     this.ports = {}; // подпись -> порт
     this.port = 0;
@@ -537,6 +558,11 @@ class DohSocks {
   }
 
   async stop() {
+    if (this.knownTimer) {
+      clearTimeout(this.knownTimer);
+      this.knownTimer = null;
+      try { if (this.onKnown) this.onKnown(this.exportKnown()); } catch (_) { /* сохранение не критично */ }
+    }
     clearInterval(this.ticker);
     this.ticker = null;
     for (const s of this.sockets) s.destroy();
@@ -892,6 +918,8 @@ class DohSocks {
       if (healthConfirmed) return;
       healthConfirmed = true;
       markGood(cur.ip);
+      this.learnGood(host, cur.ip);
+      this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
       const fam = familyOf(host);
       if (fam) familyGood.set(fam.key, cur.ip);
@@ -951,6 +979,44 @@ class DohSocks {
     up.pipe(client);
   }
 
+  rememberHealthy(label, host, ip) {
+    const key = String(label || 'main');
+    const prior = this.recentHealthy.get(key) || [];
+    const next = [{ host: host.toLowerCase(), ip, at: Date.now() }, ...prior.filter((x) => x.host !== host.toLowerCase())].slice(0, 6);
+    this.recentHealthy.set(key, next);
+  }
+
+  healthHosts(label, maxAgeMs = 30 * 60 * 1000) {
+    const now = Date.now();
+    return (this.recentHealthy.get(String(label || 'main')) || []).filter((x) => now - x.at <= maxAgeMs).map((x) => x.host);
+  }
+
+  learnGood(host, ip) {
+    if (net.isIP(ip) !== 4) return;
+    const key = host.toLowerCase();
+    const prior = hostGood.get(key);
+    const ips = [ip, ...(prior && prior.exp > Date.now() ? prior.ips.filter((x) => x !== ip) : [])].slice(0, 3);
+    if (prior && prior.ips[0] === ip) {
+      prior.exp = Date.now() + HOST_GOOD_MS;
+      return;
+    }
+    hostGood.set(key, { ips, exp: Date.now() + HOST_GOOD_MS });
+    if (this.onKnown && !this.knownTimer) {
+      this.knownTimer = setTimeout(() => {
+        this.knownTimer = null;
+        try { this.onKnown(this.exportKnown()); } catch (_) { /* сохранение не критично */ }
+      }, 30000);
+      this.knownTimer.unref();
+    }
+  }
+
+  exportKnown() {
+    const out = {};
+    const now = Date.now();
+    for (const [h, v] of [...hostGood.entries()].slice(-200)) if (v.exp > now) out[h] = v.ips;
+    return out;
+  }
+
   noteSilent(host, ip, last) {
     this.noteOnce(host + '#', `Сервер не ответил на запрос: ${host} (${ip}), соединение закрыто${last ? '' : ', запасные пути и адреса не помогли'}`);
   }
@@ -976,5 +1042,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood },
 };
