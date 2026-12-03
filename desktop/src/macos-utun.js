@@ -14,7 +14,17 @@ function physicalInterface() {
     throw new Error('Не удалось определить физический интерфейс текущего маршрута IPv4');
   }
   if (match[1].startsWith('utun')) throw new Error('Текущий default route уже указывает на utun; сначала восстановите прежний маршрут');
+  if (!physicalInterfaceActive(match[1])) throw new Error('Физический интерфейс ' + match[1] + ' сейчас неактивен');
   return match[1];
+}
+
+function physicalInterfaceActive(name) {
+  try {
+    const out = execFileSync('ifconfig', [name], { encoding: 'utf8', timeout: 3000 });
+    return /status:\\s*active/i.test(out);
+  } catch (_) {
+    return false;
+  }
 }
 
 function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, fallbackTag, routes }) {
@@ -183,9 +193,10 @@ class MacUtunSingBox {
 }
 
 class MacUtunController {
-  constructor({ resourcesDir, userDataPath, log = () => {}, onFailure = () => {} }) {
+  constructor({ resourcesDir, userDataPath, physicalIf, log = () => {}, onFailure = () => {} }) {
     this.resourcesDir = resourcesDir;
     this.userDataPath = userDataPath;
+    this.physicalIf = physicalIf;
     this.log = log;
     this.onFailure = onFailure;
     this.stateDir = path.join(userDataPath, 'macos-utun');
@@ -249,6 +260,9 @@ class MacUtunController {
         } else if (!this.supervisorAlive()) {
           this.active = false;
           this.onFailure('utun supervisor неожиданно завершился');
+        } else if (!physicalInterfaceActive(this.physicalIf)) {
+          this.active = false;
+          this.onFailure('физический интерфейс ' + this.physicalIf + ' отключился; восстанавливаю системные маршруты');
         }
       }
     }, 2000);
@@ -310,6 +324,7 @@ class MacUtunController {
 
 module.exports = {
   physicalInterface,
+  physicalInterfaceActive,
   buildMacUtunSingBoxConfig,
   buildHevConfig,
   MacUtunSingBox,
