@@ -176,7 +176,7 @@ async function runProbe() {
           const stages = Object.entries(d.stages || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k}: ${v}`).join(', ') || 'нет данных';
           const examples = (d.examples || []).slice(0, 4).map((x) => `${x.host} — ${x.stage}: ${x.why}`).join('; ');
           lines.push(trf('{0}: ни одна стратегия не прошла проверку (0/{1}). Этапы отказа: {2}.', p.name, total, stages));
-          if (examples) lines.push('  Примеры: ' + examples);
+          if (examples) lines.push(trf('Примеры: {0}', examples));
         } else {
           store.set('strategy_' + p.id, top.strategy);
           scores[p.id] = `${top.ok}/${total}`;
@@ -194,7 +194,7 @@ async function runProbe() {
           );
         }
       }
-      lines.unshift(`DNS за время подбора: DoH успешно ${dohStat.ok}, ошибок ${dohStat.fail}, системный DNS ${dohStat.system}, старый кэш ${dohStat.stale}${dohStat.lastErr ? '; последняя ошибка DoH: ' + dohStat.lastErr : ''}`);
+      lines.unshift(trf('DNS за время подбора: DoH успешно {0}, ошибок {1}, системный DNS {2}, старый кэш {3}{4}', dohStat.ok, dohStat.fail, dohStat.system, dohStat.stale, dohStat.lastErr ? trf('; последняя ошибка DoH: {0}', dohStat.lastErr) : ''));
       probe = { running: false, done: true, progress: '', report: lines.join('\n'), scores };
     }
   } catch (e) {
