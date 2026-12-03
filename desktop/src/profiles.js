@@ -97,9 +97,9 @@ function forService(profileId, strategy) {
  */
 function buildGroups(selection) {
   const out = [];
-  const group = (flag, value, strategy) => {
+  const group = (profileId, flag, value, strategy) => {
     if (out.length) out.push('--auto=none');
-    out.push(flag, ':' + value, ...forService(profile.id, strategy));
+    out.push(flag, ':' + value, ...forService(profileId, strategy));
   };
   const active = selection.filter((s) => s.strategy !== 'none');
   // Один активный сервис с match_all: без фильтра по SNI, иначе соединения без SNI (чат WhatsApp) не получают обхода.
@@ -109,8 +109,8 @@ function buildGroups(selection) {
   }
   for (const { profile, strategy } of selection) {
     if (strategy === 'none') continue;
-    if (profile.domains.length) group('--hosts', profile.domains.join(' '), strategy);
-    if (profile.ipRanges.length) group('--ipset', profile.ipRanges.join(' '), strategy);
+    if (profile.domains.length) group(profile.id, '--hosts', profile.domains.join(' '), strategy);
+    if (profile.ipRanges.length) group(profile.id, '--ipset', profile.ipRanges.join(' '), strategy);
   }
   return out;
 }
@@ -129,7 +129,7 @@ function parseConfig(json) {
     probeBudgetMs: o.probe_budget_ms || 0,
   }));
   const strategies = json.strategies || [];
-  const defaultStrategy = strategies[0];
+  const defaultStrategy = json.default_strategy || strategies[0];
   return { profiles, strategies, defaultStrategy };
 }
 
