@@ -656,9 +656,27 @@ static int on_accept(struct poolhd *pool, struct eval *val, int et)
         int c = accept(val->fd, &client.sa, &len);
         #endif
         if (c < 0) {
-            if (get_e() == EAGAIN ||
-                    get_e() == EINPROGRESS)
+            int ae = get_e();
+            if (ae == EAGAIN ||
+                    ae == EINPROGRESS)
                 break;
+            #ifndef _WIN32
+            /* Сбой одного входящего соединения не должен убивать весь прокси:
+             * клиент мог сбросить соединение до accept (ECONNABORTED/EPROTO),
+             * а нехватка дескрипторов или памяти проходит сама, когда закроются другие соединения. */
+            if (ae == ECONNABORTED || ae == EINTR
+                    #ifdef EPROTO
+                    || ae == EPROTO
+                    #endif
+                    ) {
+                continue;
+            }
+            if (ae == EMFILE || ae == ENFILE
+                    || ae == ENOBUFS || ae == ENOMEM) {
+                uniperror("accept (temporary, connection dropped)");
+                break;
+            }
+            #endif
             uniperror("accept");
             pool->brk = 1;
             return -1;

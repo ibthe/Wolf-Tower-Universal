@@ -1,0 +1,3 @@
+[linux] FAIL ciadpi на месте: ENOENT: no such file or directory, stat '/home/claude/w/fixed/desktop/resources/bin/linux/ciadpi'
+[linux] ciadpi: Не найден /home/claude/w/fixed/desktop/resources/bin/linux/ciadpi
+[linux] FAIL ciadpi запускается и открывает порт: не найден файл /home/claude/w/fixed/desktop/resources/bin/linux/ciadpi

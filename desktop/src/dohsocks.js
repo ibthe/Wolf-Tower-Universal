@@ -16,7 +16,11 @@ const DOH_ENDPOINTS = [
   { host: '8.8.8.8', path: '/resolve' },
 ];
 
-const agent = new https.Agent({ keepAlive: true, maxSockets: 8 });
+// Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
+// Тогда следующий запрос уходит в "мёртвый" сокет, оба DoH-сервера "не отвечают", и берётся системный DNS с подменой.
+const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
+const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
+const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
 const cache = new Map(); // host -> { ips, exp }
 const MIN_TTL = 60;
 const MAX_TTL = 600;
@@ -112,10 +116,22 @@ async function resolve4(host, doh = dohResolve) {
   let res = null;
   try {
     res = await doh(key);
-  } catch (_) {
-    /* DoH недоступен: пробуем системный DNS */
+    dohStat.ok++;
+    dohStat.lastOk = Date.now();
+  } catch (e) {
+    /* DoH недоступен */
+    dohStat.fail++;
+    dohStat.lastFail = Date.now();
+    dohStat.lastErr = e && e.message ? e.message : String(e);
   }
   if (!res || !res.ips.length) {
+    // Адреса, полученные раньше через DoH, надёжнее системного DNS: провайдер подменяет его ответы.
+    if (hit && Date.now() - hit.exp < STALE_MS) {
+      dohStat.stale++;
+      cache.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
+      return hit.ips;
+    }
+    dohStat.system++;
     const list = await dns.promises.lookup(key, { family: 4, all: true });
     res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
   }
@@ -151,6 +167,7 @@ function readExact(sock, n) {
 async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, track = () => {}) {
   const up = net.connect({ host: '127.0.0.1', port: upstreamPort });
   track(up);
+  up.setNoDelay(true);
   up.on('error', () => {});
   up.setTimeout(timeoutMs, () => up.destroy(new Error('таймаут подключения')));
   await new Promise((res, rej) => {
@@ -170,6 +187,34 @@ async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, trac
   const tail = rest ? await readExact(up, rest) : Buffer.alloc(0);
   up.setTimeout(0);
   return { up, rep: head[1], reply: Buffer.concat([head, tail]) };
+}
+
+const SUCCESS_REPLY = Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
+
+/** Прямое соединение с адресом, без ByeDPI. Запасной путь для узлов, до которых обход только мешает. */
+function connectDirect(ip, port, timeoutMs = 8000, track = () => {}) {
+  return new Promise((resolve, reject) => {
+    const up = net.connect({ host: ip, port });
+    track(up);
+    up.setNoDelay(true);
+    const timer = setTimeout(() => up.destroy(new Error('таймаут подключения')), timeoutMs);
+    const onErr = (e) => {
+      clearTimeout(timer);
+      reject(e);
+    };
+    up.once('error', onErr);
+    up.once('connect', () => {
+      clearTimeout(timer);
+      up.removeListener('error', onErr);
+      up.on('error', () => {});
+      resolve({ up, rep: 0, reply: SUCCESS_REPLY });
+    });
+  });
+}
+
+/** path: { id, port } (ByeDPI) или { id: 'direct', direct: true }. */
+function connectPath(path, ip, port, timeoutMs, track) {
+  return path && path.direct ? connectDirect(ip, port, timeoutMs, track) : connectViaUpstream(path.port, ip, port, timeoutMs, track);
 }
 
 /**
@@ -217,6 +262,69 @@ const byHealth = (ips) => {
   return healthy.length ? healthy : ips;
 };
 
+// Пути к одному адресу: через ByeDPI сервиса, через основной ByeDPI, напрямую. Что сработало, запоминаем:
+// стратегия, которой не отвечает один узел, может отлично работать на другом, а у узла внутри сети провайдера
+// прямое соединение нередко единственное, что работает.
+const PATH_BAD_MS = 10 * 60 * 1000;
+const PATH_GOOD_MS = 30 * 60 * 1000;
+const pathBad = new Map(); // "ip|путь" -> время, до которого путь считаем молчащим
+const pathGoodIp = new Map(); // ip -> { id, exp }
+const pathGoodGroup = new Map(); // группа хостов -> { id, exp }
+const SLOW_MS = 10 * 60 * 1000;
+const PROBE_MS = 60 * 1000; // как часто пускаем к узлу, который не отвечает ни по одному пути
+const slowUntil = new Map(); // ip -> время, до которого адрес не принимает соединения достаточно быстро
+const hostGood = new Map(); // хост -> { ips, exp }: адреса, с которых реально пришли данные (до 3, свежие первыми)
+const HOST_GOOD_MS = 7 * 24 * 60 * 60 * 1000;
+const lastProbe = new Map(); // ip -> время последней пробной попытки к мёртвому узлу
+const markSlow = (ip) => slowUntil.set(ip, Date.now() + SLOW_MS);
+const isSlow = (ip) => (slowUntil.get(ip) || 0) > Date.now();
+
+/** Порядок адресов: проверенные рабочие, потом неизвестные, потом медленные и молчавшие. Порядок внутри групп сохраняется. */
+function rankIps(list) {
+  const now = Date.now();
+  const rank = (ip) => {
+    const g = pathGoodIp.get(ip);
+    if (g && g.exp > now) return 0;
+    return isSlow(ip) || isBad(ip) ? 2 : 1;
+  };
+  return list.map((ip, i) => ({ ip, i, r: rank(ip) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.ip);
+}
+
+const markPathBad = (ip, id) => pathBad.set(ip + '|' + id, Date.now() + PATH_BAD_MS);
+const isPathBad = (ip, id) => (pathBad.get(ip + '|' + id) || 0) > Date.now();
+function markPathGood(ip, id, group) {
+  pathBad.delete(ip + '|' + id);
+  pathGoodIp.set(ip, { id, exp: Date.now() + PATH_GOOD_MS });
+  if (group) pathGoodGroup.set(group, { id, exp: Date.now() + PATH_GOOD_MS });
+}
+
+/** Пути в порядке попыток: сначала проверенный на этом адресе, затем на группе хостов, молчавшие в конце. */
+function orderPaths(paths, group, ip) {
+  const now = Date.now();
+  const gi = pathGoodIp.get(ip);
+  const gg = group ? pathGoodGroup.get(group) : null;
+  const score = (p) => {
+    let s = paths.indexOf(p);
+    if (isPathBad(ip, p.id)) s += 100;
+    if (gi && gi.exp > now && gi.id === p.id) s -= 50;
+    else if (gg && gg.exp > now && gg.id === p.id) s -= 20;
+    return s;
+  };
+  return [...paths].sort((a, b) => score(a) - score(b));
+}
+
+function resetMemory() {
+  badUntil.clear();
+  familyGood.clear();
+  pathBad.clear();
+  pathGoodIp.clear();
+  pathGoodGroup.clear();
+  slowUntil.clear();
+  hostGood.clear();
+  lastProbe.clear();
+  cache.clear();
+}
+
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
 async function candidateIps(host, doh) {
   const fam = familyOf(host);
@@ -241,7 +349,10 @@ async function candidateIps(host, doh) {
   } else {
     out = [...byHealth(ownRaw).slice(0, 4)];
   }
-  const list = [...new Set(out)];
+  // Адреса, с которых этот хост уже отвечал (в том числе в прошлых запусках): DNS мог отдать только закрытый адрес.
+  const hg = hostGood.get(host.toLowerCase());
+  if (hg && hg.exp > Date.now()) out = [...out, ...hg.ips.filter((ip) => !isBad(ip))];
+  const list = rankIps([...new Set(out)]);
   if (!list.length) throw new Error('нет адресов');
   return list.slice(0, 6);
 }
@@ -250,7 +361,7 @@ async function candidateIps(host, doh) {
  * Пробует адреса по очереди со сдвигом: следующий запускается, если предыдущий не ответил за staggerMs или сразу
  * отказал. Побеждает первый, у кого соединение прошло; остальные закрываются.
  */
-function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 8000, track = () => {} } = {}) {
+function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 8000, track = () => {}, path = null } = {}) {
   return new Promise((resolve, reject) => {
     let started = 0;
     let finished = 0;
@@ -259,6 +370,7 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
     let lastErr = new Error('нет адресов');
     const socks = new Set();
     const pending = new Set();
+    const startedAt = new Map();
     const trackAll = (sock) => {
       socks.add(sock);
       track(sock);
@@ -268,19 +380,21 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
       if (done || started >= ips.length) return;
       const ip = ips[started++];
       pending.add(ip);
+      startedAt.set(ip, Date.now());
       if (started < ips.length) timer = setTimeout(next, staggerMs);
       const fail = (e) => {
         pending.delete(ip);
         lastErr = e;
         finished++;
         if (done) return;
+        markSlow(ip); // отказал или не ответил на TCP: следующие соединения не начинаем с него
         if (started < ips.length) next();
         else if (finished >= ips.length) {
           done = true;
           reject(lastErr);
         }
       };
-      connectViaUpstream(upstreamPort, ip, port, timeoutMs, trackAll).then(
+      (path ? connectPath(path, ip, port, timeoutMs, trackAll) : connectViaUpstream(upstreamPort, ip, port, timeoutMs, trackAll)).then(
         (r) => {
           if (done) return void r.up.destroy();
           if (r.rep !== 0) {
@@ -292,9 +406,10 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
           pending.delete(ip);
           // Остальные попытки отменяются только потому, что уже найден рабочий адрес.
           // Отсутствие ответа до победы гонки не доказывает блокировку IP: не штрафуем отменённые попытки.
+          for (const other of pending) if (Date.now() - (startedAt.get(other) || 0) >= 1000) markSlow(other);
           for (const s of socks) if (s !== r.up) s.destroy();
           // TCP/SOCKS CONNECT is not proof that the destination answers TLS; mark healthy only after application data.
-          resolve({ ...r, ip });
+          resolve({ ...r, ip, path });
         },
         fail
       );
@@ -362,13 +477,30 @@ const FAIL = (code) => Buffer.from([5, code, 0, 1, 0, 0, 0, 0, 0, 0]);
 
 class DohSocks {
   /**
-   * @param {{upstreamPort: number, log?: Function, doh?: Function}} o
+   * @param {{upstreamPort: number, routes?: {name: string, domains: string[], port: number, fallback?: string[]}[], log?: Function}} o
+   * routes: домены, которые идут не в основной ByeDPI, а в отдельный (для сервисов без SNI, например чат WhatsApp,
+   * и для видеоузлов YouTube). route.fallback: запасные пути, если узел молчит: 'main' (основной ByeDPI), 'direct'.
+   * listeners: подписи входных портов. Для каждой создаётся свой SOCKS-порт: PAC раскладывает сервисы по портам, и
+   * лимит соединений браузера на один прокси-адрес (Chrome: 32) и его учёт сбоев не делятся между сервисами.
    */
-  /**
-   * @param {{upstreamPort: number, routes?: {name: string, domains: string[], port: number}[], log?: Function}} o
-   * routes: домены, которые идут не в основной ByeDPI, а в отдельный (для сервисов без SNI, например чат WhatsApp).
-   */
-  constructor({ upstreamPort, routes = [], log = () => {}, doh = dohResolve, staggerMs = 1500, connectTimeoutMs = 8000, firstByteMs = 6000 }) {
+  constructor({
+    upstreamPort,
+    routes = [],
+    log = () => {},
+    doh = dohResolve,
+    staggerMs = 1500,
+    connectTimeoutMs = 8000,
+    firstByteMs = 6000,
+    listeners = ['main'],
+    directFallback = true,
+    hedgeMs = 2000,
+    maxAttempts = 4,
+    idleMs = 15 * 60 * 1000,
+    stallMs = 120 * 1000,
+    tickMs = 30 * 1000,
+    known = null,
+    onKnown = null,
+  }) {
     this.upstreamPort = upstreamPort;
     this.routes = routes;
     this.seen = new Set(); // хосты, о первом соединении с которыми уже записано в журнал
@@ -377,58 +509,165 @@ class DohSocks {
     this.staggerMs = staggerMs;
     this.connectTimeoutMs = connectTimeoutMs;
     this.firstByteMs = firstByteMs;
-    this.server = null;
+    this.listeners = listeners.length ? listeners : ['main'];
+    this.directFallback = directFallback;
+    this.hedgeMs = hedgeMs;
+    this.maxAttempts = maxAttempts;
+    this.idleMs = idleMs;
+    this.stallMs = stallMs;
+    this.tickMs = tickMs;
+    this.onKnown = onKnown;
+    this.knownTimer = null;
+    if (known) for (const [h, ips] of Object.entries(known)) if (Array.isArray(ips) && ips.length && !hostGood.has(h)) hostGood.set(h, { ips: ips.filter((x) => net.isIPv4(x)).slice(0, 3), exp: Date.now() + HOST_GOOD_MS });
+    this.servers = new Map(); // подпись -> net.Server
+    this.ports = {}; // подпись -> порт
     this.port = 0;
     this.sockets = new Set();
+    this.conns = new Map(); // id -> запись об активном соединении (для журнала и сторожей)
+    this.seq = 0;
+    this.ticks = 0;
+    this.ticker = null;
     this.failed = new Map(); // домен -> время последнего сообщения об ошибке (чтобы не засорять журнал)
+    this.counters = { accepted: 0, silent: 0, hedgeWins: 0, killedIdle: 0, killedStalled: 0, directWins: 0 };
   }
 
-  async start() {
-    this.server = net.createServer((c) => this.handle(c).catch(() => c.destroy()));
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(0, '127.0.0.1', resolve);
-    });
-    this.port = this.server.address().port;
+  /** prevPorts: подпись -> порт, который нужно занять снова (перезапуск без смены адресов в PAC). */
+  async start(prevPorts = {}) {
+    for (const label of this.listeners) {
+      const server = net.createServer((c) => this.handle(c, label).catch(() => c.destroy()));
+      await new Promise((resolve, reject) => {
+        const onErr = (e) => {
+          if (prevPorts[label]) {
+            // прежний порт занят: берём любой, PAC после перезапуска нужно обновить
+            server.removeListener('error', onErr);
+            server.once('error', reject);
+            server.listen(0, '127.0.0.1', resolve);
+          } else reject(e);
+        };
+        server.once('error', onErr);
+        server.listen(prevPorts[label] || 0, '127.0.0.1', resolve);
+      });
+      this.servers.set(label, server);
+      this.ports[label] = server.address().port;
+    }
+    this.port = this.ports[this.listeners[0]];
+    this.ticker = setInterval(() => this.tick(), this.tickMs);
+    this.ticker.unref();
   }
 
   async stop() {
+    clearInterval(this.ticker);
+    this.ticker = null;
     for (const s of this.sockets) s.destroy();
     this.sockets.clear();
-    if (this.server) await new Promise((r) => this.server.close(r));
-    this.server = null;
+    this.conns.clear();
+    await Promise.all(
+      [...this.servers.values()].map((srv) => new Promise((r) => srv.close(r)))
+    );
+    this.servers.clear();
+  }
+
+  /** Сброс накопленного состояния (запомненные "плохие" адреса и пути, кэш DNS) и закрытие всех соединений. */
+  resetState() {
+    resetMemory();
+    this.seen.clear();
+    this.failed.clear();
+    for (const s of this.sockets) s.destroy();
+    this.sockets.clear();
+  }
+
+  /** Сводка для журнала и сторожа: сколько соединений на каждом порту, сколько из них без ответа. */
+  snapshot() {
+    const now = Date.now();
+    const byLabel = {};
+    let oldest = 0;
+    let stalled = 0;
+    for (const r of this.conns.values()) {
+      const b = (byLabel[r.label] = byLabel[r.label] || { n: 0, stalled: 0 });
+      b.n++;
+      const waiting = r.up > 0 && r.lastUp > r.lastDown && now - r.lastUp > 20000 && now - Math.max(r.lastDown, r.t0) > 20000;
+      if (waiting) {
+        b.stalled++;
+        stalled++;
+      }
+      oldest = Math.max(oldest, now - r.t0);
+    }
+    return { total: this.conns.size, byLabel, stalled, oldestMs: oldest, ports: { ...this.ports }, counters: { ...this.counters }, doh: { ...dohStat } };
+  }
+
+  /** Раз в tickMs: закрывает безнадёжно простаивающие и зависшие соединения, раз в минуту пишет сводку. */
+  tick() {
+    const now = Date.now();
+    this.ticks++;
+    for (const r of this.conns.values()) {
+      const last = Math.max(r.lastUp, r.lastDown, r.t0);
+      if (now - last > this.idleMs) {
+        r.closer = 'таймаут простоя';
+        this.counters.killedIdle++;
+        r.kill();
+        continue;
+      }
+      // Клиент что-то отправил, а сервер молчит дольше stallMs: путь "заморожен" (обрыв без сброса).
+      // Закрываем, чтобы браузер не ждал и открыл новое соединение, а слот прокси освободился.
+      if (r.up > 0 && r.lastUp > r.lastDown && now - r.lastUp > 30000 && now - Math.max(r.lastDown, r.t0) > this.stallMs) {
+        r.closer = 'нет ответа ' + Math.round((now - Math.max(r.lastDown, r.t0)) / 1000) + ' с';
+        this.counters.killedStalled++;
+        this.noteOnce(r.host + '$', `Соединение зависло и закрыто: ${r.host} (${r.ip}), путь ${r.path}, отправлено ${r.up} Б, получено ${r.down} Б`);
+        r.kill();
+      }
+    }
+    if (this.ticks % 2 === 0 && this.conns.size) {
+      const s = this.snapshot();
+      const parts = Object.entries(s.byLabel).map(([k, v]) => `${k}: ${v.n}${v.stalled ? ` (без ответа ${v.stalled})` : ''}`);
+      this.log(`Соединений: ${s.total} [${parts.join(', ')}], самое старое ${Math.round(s.oldestMs / 1000)} с`);
+      for (const [k, v] of Object.entries(s.byLabel)) {
+        if (v.n >= 26) this.noteOnce('limit' + k, `Порт ${k}: ${v.n} соединений. Браузеры ограничивают число соединений на один прокси (Chrome: 32), новые запросы могут ждать`);
+      }
+    }
   }
 
   /**
    * Итог одного соединения для диагностики: "без ответа" (отправили запрос, а в ответ ни байта: обрыв, сброс или
    * блокировка) и "работает". Сообщения по одному хосту не чаще раза в 20 секунд, чтобы не засорять журнал.
    */
-  noteDone(host, ip, sent, got, ms) {
+  noteDone(host, ip, sent, got, ms, closer = '', path = null) {
     if (!sent && !got) return;
     const bad = got === 0;
     const key = host + (bad ? '!' : '+');
     const last = this.failed.get(key) || 0;
     if (Date.now() - last < 20000) return;
     this.failed.set(key, Date.now());
+    const tail = (path && path.id ? `, путь ${path.id}` : '') + (closer ? `, закрыл: ${closer}` : '');
     this.log(
       bad
-        ? `Соединение без ответа: ${host} (${ip}), отправлено ${sent} Б, получено 0 Б, ${ms} мс`
-        : `Соединение работает: ${host} (${ip}), получено ${got} Б, ${ms} мс`
+        ? `Соединение без ответа: ${host} (${ip}), отправлено ${sent} Б, получено 0 Б, ${ms} мс${tail}`
+        : `Соединение работает: ${host} (${ip}), получено ${got} Б, ${ms} мс${tail}`
     );
   }
 
-  noteOk(host, ip, ms) {
+  noteOk(host, ip, ms, path = null) {
     const key = host + '~';
     const last = this.failed.get(key) || 0;
     if (Date.now() - last < 20000) return;
     this.failed.set(key, Date.now());
-    this.log(`Подключено: ${host} (${ip}), ${ms} мс`);
+    this.log(`Подключено: ${host} (${ip}), ${ms} мс${path && path.id && path.id !== 'main' && path.id !== 'route' ? ', путь ' + path.id : ''}`);
   }
 
   /** Отдельный маршрут для домена (поддомены тоже) или null. */
   routeFor(host) {
     const h = host.toLowerCase();
     return this.routes.find((r) => r.domains.some((d) => h === d || h.endsWith('.' + d))) || null;
+  }
+
+  /** Пути к хосту по порядку: основной (свой ByeDPI маршрута или общий), затем запасные. */
+  pathsFor(route) {
+    const list = [route ? { id: 'route', port: route.port } : { id: 'main', port: this.upstreamPort }];
+    if (route) {
+      const fb = route.fallback || ['direct'];
+      if (fb.includes('main')) list.push({ id: 'main', port: this.upstreamPort });
+    }
+    if (this.directFallback && (!route || (route.fallback || ['direct']).includes('direct'))) list.push({ id: 'direct', direct: true });
+    return list;
   }
 
   noteFail(host, why, ips) {
@@ -443,10 +682,11 @@ class DohSocks {
     }
   }
 
-  async handle(client) {
+  async handle(client, label = this.listeners[0]) {
     this.sockets.add(client);
     client.once('close', () => this.sockets.delete(client));
     client.on('error', () => {});
+    client.setNoDelay(true);
     client.setTimeout(20000, () => client.destroy());
 
     const g = await readExact(client, 2);
@@ -480,122 +720,304 @@ class DohSocks {
     }
 
     const route = this.routeFor(host);
+    const group = route ? route.name : (familyOf(host) || {}).key || host.split('.').slice(-2).join('.');
+    const paths = this.pathsFor(route);
+    const ordered = orderPaths(paths, group, ips[0]);
+    // Узел не ответил ни по одному из путей (в том числе напрямую): он закрыт. Не заставляем браузер ждать
+    // полный таймаут при каждой повторной попытке: отказываем сразу (браузер и плеер переходят к другому узлу),
+    // а раз в PROBE_MS пропускаем одну пробную попытку, вдруг узел ожил.
+    {
+      const now = Date.now();
+      const allDead = ips.every((ip) => paths.every((p) => isPathBad(ip, p.id)));
+      if (allDead) {
+        if (ips.every((ip) => now - (lastProbe.get(ip) || 0) < PROBE_MS)) {
+          this.counters.fastFail = (this.counters.fastFail || 0) + 1;
+          this.noteOnce(host + '^', `Узел не отвечает ни по одному пути, отказ без ожидания: ${host} (${ips.join(', ')}), повторная проверка раз в ${PROBE_MS / 1000} с`);
+          client.write(FAIL(4)); // недостижим: браузер не считает прокси плохим
+          return client.end();
+        }
+        for (const ip of ips) lastProbe.set(ip, now);
+      }
+    }
     if (!this.seen.has(host) && this.seen.size < 150) {
       this.seen.add(host);
-      this.log(`Запрос: ${host}:${port} [${ips.join(', ')}]${route ? ' -> отдельный ByeDPI ' + route.name : ''}`);
+      this.log(`Запрос: ${host}:${port} [${ips.join(', ')}]${route ? ' -> отдельный ByeDPI ' + route.name : ''}${ordered[0].id === 'direct' ? ' (напрямую: так отвечал этот узел)' : ''}`);
     }
     const tRace = Date.now();
-    let r;
-    try {
-      r = await raceConnect(route ? route.port : this.upstreamPort, ips, port, {
-        staggerMs: this.staggerMs,
-        timeoutMs: this.connectTimeoutMs,
-        track: (sock) => {
-          this.sockets.add(sock);
-          sock.once('close', () => this.sockets.delete(sock));
-        },
-      });
-    } catch (e) {
-      this.noteFail(host, e.message, ips);
-      client.write(FAIL(5)); // отказ в соединении
+    let r = null;
+    let lastErr = null;
+    // Если путь отказывает уже при подключении (процесс ByeDPI упал, порт закрыт), пробуем остальные, а не сдаёмся.
+    for (const path of ordered) {
+      try {
+        r = await raceConnect(path.port, ips, port, {
+          staggerMs: this.staggerMs,
+          timeoutMs: this.connectTimeoutMs,
+          path,
+          track: (sock) => {
+            this.sockets.add(sock);
+            sock.once('close', () => this.sockets.delete(sock));
+          },
+        });
+        break;
+      } catch (e) {
+        lastErr = e;
+        if (client.destroyed) return;
+      }
+    }
+    if (!r) {
+      this.noteFail(host, lastErr ? lastErr.message : 'нет путей', ips);
+      // Код 4 (узел недоступен), а не 5 (отказ): так браузер понимает, что не отвечает адрес назначения, а сам прокси
+      // исправен, и не помечает прокси неработающим (иначе он на время уходит напрямую, а там сервис заблокирован).
+      client.write(FAIL(4));
       return client.end();
     }
     // Успешный SOCKS CONNECT подтверждает только TCP до прокси; реальную доступность сервера подтвердит relay.
     if (client.destroyed) return r.up.destroy();
     client.setTimeout(0);
     client.write(r.reply);
-    await this.relay(client, r, { host, port, ips, route });
+    await this.relay(client, r, { host, port, ips, route, label, group, paths, tRace });
   }
 
   /**
-   * Передача данных. Если клиент начинает с TLS ClientHello, а сервер за firstByteMs не ответил (оператор пропустил
-   * соединение, но режет запрос), адрес считается закрытым: запрос повторяется на следующем адресе, а если адресов
-   * больше нет, соединение закрывается сразу, а не через 30 секунд, и браузер быстро переключается сам.
+   * Первый ответ сервера на ClientHello. Если путь молчит (оператор пропустил соединение, но режет запрос),
+   * через hedgeMs запускается следующий вариант (другой путь к тому же адресу или другой адрес), не дожидаясь
+   * полного таймаута первого. Побеждает тот, кто ответил первым, остальные закрываются без штрафа.
+   * Вариант, молчавший весь свой таймаут, помечается молчащим.
+   * Возвращает { conn, reply } или null.
    */
-  async relay(client, first, { host, port, ips, route }) {
+  firstReply(client, hello, first, { host, port, ips, rec, group, paths }) {
+    return new Promise((resolve) => {
+      const firstPath = first.path || { id: 'main' };
+      let extras = [];
+      {
+        const alt = orderPaths(paths, group, first.ip).filter((p) => p.id !== firstPath.id);
+        const altOk = alt.filter((p) => !isPathBad(first.ip, p.id));
+        for (const p of altOk.length ? altOk : alt) extras.push({ ip: first.ip, path: p });
+        for (const ip of ips) {
+          if (ip === first.ip) continue;
+          extras.push({ ip, path: orderPaths(paths, group, ip)[0] });
+        }
+        extras = extras.slice(0, Math.max(0, this.maxAttempts - 1));
+      }
+      const tried = [`${first.ip}/${firstPath.id}`];
+      const attempts = [];
+      let idx = 0;
+      let live = 0;
+      let done = false;
+      let hedge = null;
+      const finish = (win) => {
+        if (done) return;
+        done = true;
+        clearTimeout(hedge);
+        for (const a of attempts) if (!win || a.conn !== win.conn) a.conn && a.conn.up.destroy();
+        resolve(win);
+      };
+      const launchNext = () => {
+        clearTimeout(hedge);
+        if (done || idx >= extras.length) return;
+        const spec = extras[idx++];
+        tried.push(`${spec.ip}/${spec.path.id}`);
+        run(spec, null, Math.max(2500, this.firstByteMs - 2000));
+        if (idx < extras.length) hedge = setTimeout(launchNext, this.hedgeMs);
+      };
+      const lost = () => {
+        live--;
+        if (done) return;
+        if (live === 0) {
+          if (idx < extras.length) launchNext();
+          else finish(null);
+        }
+      };
+      const run = async (spec, pre, timeoutMs) => {
+        live++;
+        const a = { spec, conn: null };
+        attempts.push(a);
+        let conn = pre;
+        if (!conn) {
+          try {
+            conn = await connectPath(spec.path, spec.ip, port, this.connectTimeoutMs, (s) => {
+              this.sockets.add(s);
+              rec.extra.add(s);
+              s.once('close', () => {
+                this.sockets.delete(s);
+                rec.extra.delete(s);
+              });
+            });
+            if (conn.rep !== 0) throw new Error('код ответа ' + conn.rep);
+          } catch (_) {
+            if (conn && conn.up) conn.up.destroy();
+            return lost();
+          }
+        }
+        conn.ip = spec.ip;
+        conn.path = spec.path;
+        a.conn = conn;
+        if (done) {
+          conn.up.destroy();
+          live--;
+          return;
+        }
+        const reply = await waitFirstByte(conn.up, hello, timeoutMs);
+        if (done) {
+          conn.up.destroy();
+          live--;
+          return;
+        }
+        if (reply) {
+          live--;
+          if (spec.ip !== first.ip || spec.path.id !== firstPath.id) {
+            this.counters.hedgeWins++;
+            if (spec.path.id === 'direct') this.counters.directWins++;
+            this.noteOnce(host + '>', `Узел не отвечал на ${first.ip}/${firstPath.id}, ответил ${spec.ip}/${spec.path.id}: ${host}`);
+          }
+          return finish({ conn, reply, tried });
+        }
+        // молчал весь свой срок
+        markBad(spec.ip);
+        markPathBad(spec.ip, spec.path.id);
+        conn.up.destroy();
+        lost();
+      };
+      client.once('close', () => finish(null));
+      run({ ip: first.ip, path: firstPath }, first, this.firstByteMs);
+      if (extras.length) hedge = setTimeout(launchNext, this.hedgeMs);
+    });
+  }
+
+  /**
+   * Передача данных. Если клиент начинает с TLS ClientHello, а сервер за firstByteMs не ответил, запускаются
+   * запасные пути и адреса (см. firstReply). Если ответа нет нигде, соединение закрывается сразу, а не через
+   * 30 секунд, и браузер быстро переключается сам.
+   */
+  async relay(client, first, { host, port, ips, route, label, group, paths, tRace }) {
     let cur = first;
-    const t0 = Date.now();
-    let sent = 0;
-    let got = 0;
+    const rec = {
+      id: ++this.seq,
+      host,
+      label,
+      ip: first.ip,
+      path: first.path ? first.path.id : 'main',
+      t0: Date.now(),
+      up: 0,
+      down: 0,
+      lastUp: 0,
+      lastDown: 0,
+      closer: '',
+      extra: new Set(),
+      kill: () => client.destroy(),
+    };
+    this.conns.set(rec.id, rec);
     let reported = false;
+    const report = () => {
+      if (reported) return;
+      reported = true;
+      this.conns.delete(rec.id);
+      this.noteDone(host, cur.ip, rec.up, rec.down, Date.now() - rec.t0, rec.closer, cur.path);
+    };
+    client.on('error', () => {});
+    client.once('close', () => {
+      rec.closer = rec.closer || 'браузер';
+      report();
+      cur.up.destroy();
+      for (const s of rec.extra) s.destroy();
+    });
+
     let healthConfirmed = false;
     const confirmHealthy = () => {
       if (healthConfirmed) return;
       healthConfirmed = true;
       markGood(cur.ip);
+      if (cur.path) markPathGood(cur.ip, cur.path.id, group);
+      this.learnGood(host, cur.ip);
       const fam = familyOf(host);
       if (fam) familyGood.set(fam.key, cur.ip);
-      this.noteOk(host, cur.ip, Date.now() - t0);
+      this.noteOk(host, cur.ip, Date.now() - tRace, cur.path);
     };
-    const report = () => {
-      if (reported) return;
-      reported = true;
-      this.noteDone(host, cur.ip, sent, got, Date.now() - t0);
-    };
-    client.on('error', () => {});
-    client.once('close', () => {
-      report();
-      cur.up.destroy();
-    });
 
     const hello = await readFirstChunk(client, 3000);
     if (client.destroyed) return;
-    if (hello) sent += hello.length;
+    if (hello) {
+      rec.up += hello.length;
+      rec.lastUp = Date.now();
+    }
     const isTls = hello && hello.length > 2 && hello[0] === 0x16 && hello[1] === 0x03;
     if (isTls) {
-      const tried = new Set([cur.ip]);
-      for (let attempt = 0; ; attempt++) {
-        const ms = attempt === 0 ? this.firstByteMs : Math.max(2500, this.firstByteMs - 2000);
-        const reply = await waitFirstByte(cur.up, hello, ms);
-        if (client.destroyed) return;
-        if (reply) {
-          confirmHealthy();
-          got += reply.length;
-          client.write(reply);
-          break;
-        }
-        markBad(cur.ip);
-        cur.up.destroy();
-        const rest = ips.filter((i) => !tried.has(i));
-        if (attempt >= 2 || !rest.length) {
-          this.noteSilent(host, cur.ip, rest.length === 0);
-          return client.destroy();
-        }
-        try {
-          cur = await raceConnect(route ? route.port : this.upstreamPort, rest, port, {
-            staggerMs: this.staggerMs,
-            timeoutMs: this.connectTimeoutMs,
-            track: (sock) => {
-              this.sockets.add(sock);
-              sock.once('close', () => this.sockets.delete(sock));
-            },
-          });
-        } catch (_) {
-          return client.destroy();
-        }
-        tried.add(cur.ip);
-        this.noteRetry(host, cur.ip);
+      const win = await this.firstReply(client, hello, cur, { host, port, ips, rec, group, paths });
+      if (client.destroyed) return;
+      if (!win) {
+        this.counters.silent++;
+        // Если узел теперь мёртв по всем путям, эта неудачная попытка и есть последняя проба: следующие отказываем сразу.
+        if (ips.every((ip) => paths.every((p) => isPathBad(ip, p.id)))) for (const ip of ips) lastProbe.set(ip, Date.now());
+        rec.closer = 'прокси (нет ответа сервера)';
+        this.noteSilent(host, cur.ip, false);
+        return client.destroy();
       }
+      cur = win.conn;
+      rec.ip = cur.ip;
+      rec.path = cur.path ? cur.path.id : rec.path;
+      rec.down += win.reply.length;
+      rec.lastDown = Date.now();
+      confirmHealthy();
+      client.write(win.reply);
     } else if (hello) {
       cur.up.write(hello);
     }
     const up = cur.up;
-    up.on('error', () => client.destroy());
+    up.on('error', () => {
+      rec.closer = rec.closer || 'сервер или сеть (ошибка сокета)';
+      client.destroy();
+    });
     up.once('close', () => {
+      rec.closer = rec.closer || 'сервер';
       report();
       client.destroy();
     });
-    client.on('data', (d) => (sent += d.length));
+    client.on('data', (d) => {
+      rec.up += d.length;
+      rec.lastUp = Date.now();
+    });
     up.on('data', (d) => {
       confirmHealthy();
-      got += d.length;
+      rec.down += d.length;
+      rec.lastDown = Date.now();
     });
+    rec.kill = () => {
+      client.destroy();
+      up.destroy();
+    };
     client.pipe(up);
     up.pipe(client);
   }
 
+  /** Запоминает рабочий адрес хоста; раз в 30 с отдаёт сохранённый набор наружу (движок кладёт его в настройки). */
+  learnGood(host, ip) {
+    const key = host.toLowerCase();
+    const prev = hostGood.get(key);
+    const ips = [ip, ...(prev ? prev.ips.filter((x) => x !== ip) : [])].slice(0, 3);
+    if (prev && prev.ips[0] === ip) return void (prev.exp = Date.now() + HOST_GOOD_MS);
+    hostGood.set(key, { ips, exp: Date.now() + HOST_GOOD_MS });
+    if (this.onKnown && !this.knownTimer) {
+      this.knownTimer = setTimeout(() => {
+        this.knownTimer = null;
+        try {
+          this.onKnown(this.exportKnown());
+        } catch (_) {
+          /* сохранение не критично */
+        }
+      }, 30000);
+      this.knownTimer.unref();
+    }
+  }
+
+  exportKnown() {
+    const out = {};
+    const now = Date.now();
+    for (const [h, v] of [...hostGood.entries()].slice(-200)) if (v.exp > now) out[h] = v.ips;
+    return out;
+  }
+
   noteSilent(host, ip, last) {
-    this.noteOnce(host + '#', `Сервер не ответил на запрос: ${host} (${ip}), соединение закрыто${last ? '' : ', другие адреса не помогли'}`);
+    this.noteOnce(host + '#', `Сервер не ответил на запрос: ${host} (${ip}), соединение закрыто${last ? '' : ', запасные пути и адреса не помогли'}`);
   }
 
   noteRetry(host, ip) {
@@ -610,4 +1032,13 @@ class DohSocks {
   }
 }
 
-module.exports = { DohSocks, resolve4, parseDohAnswer, dohResolve, raceConnect, candidateIps, _test: { markBad, markGood, isBad, badUntil, familyGood, cache } };
+module.exports = {
+  DohSocks,
+  resolve4,
+  parseDohAnswer,
+  dohResolve,
+  raceConnect,
+  candidateIps,
+  dohStat,
+  _test: { rankIps, slowUntil, hostGood, lastProbe, markPathBad, markBad, markGood, isBad, badUntil, familyGood, cache, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory },
+};
