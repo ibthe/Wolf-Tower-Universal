@@ -18,6 +18,15 @@ function physicalInterface() {
   return match[1];
 }
 
+function physicalGateway() {
+  const out = execFileSync('route', ['-n', 'get', '-inet', 'default'], { encoding: 'utf8', timeout: 5000 });
+  const match = out.match(/^\\s*gateway:\\s*(\\S+)/m);
+  if (!match || !/^\\d+\\.\\d+\\.\\d+\\.\\d+$/.test(match[1])) {
+    throw new Error('Не удалось определить IPv4-шлюз физического интерфейса для исключений DoH');
+  }
+  return match[1];
+}
+
 function physicalInterfaceActive(name) {
   try {
     const out = execFileSync('ifconfig', [name], { encoding: 'utf8', timeout: 3000 });
@@ -192,6 +201,7 @@ class MacUtunController {
     this.resourcesDir = resourcesDir;
     this.userDataPath = userDataPath;
     this.physicalIf = physicalIf;
+    this.physicalGateway = gateway;
     this.log = log;
     this.onFailure = onFailure;
     this.stateDir = path.join(userDataPath, 'macos-utun');
@@ -231,7 +241,7 @@ class MacUtunController {
     try { fs.writeFileSync(this.heartbeatPath, String(Date.now()), { mode: 0o600 }); } catch (_) {}
   }
 
-  async start({ socksPort, pids = [] }) {
+  async start({ socksPort, pids = [], physicalIf, physicalGateway: gateway }) {
     if (process.platform !== 'darwin') throw new Error('utun доступен только на macOS');
     if (!fs.existsSync(this.helperPath)) throw new Error('В сборке отсутствует macOS utun supervisor');
     const hevBin = path.join(this.resourcesDir, 'bin', 'darwin', 'hev-socks5-tunnel');
@@ -243,6 +253,8 @@ class MacUtunController {
     }
     try { fs.unlinkSync(this.stopPath); } catch (_) {}
     fs.writeFileSync(this.configPath, buildHevConfig({ socksPort }), { mode: 0o600 });
+    fs.writeFileSync(path.join(this.stateDir, 'physical-if'), physicalIf + '\\n', { mode: 0o600 });
+    fs.writeFileSync(path.join(this.stateDir, 'physical-gateway'), gateway + '\\n', { mode: 0o600 });
     fs.writeFileSync(this.pidsPath, pids.filter((x) => Number.isInteger(x) && x > 1).join('\n') + '\n', { mode: 0o600 });
     fs.writeFileSync(this.statePath, 'STARTING\n', { mode: 0o600 });
     this.heartbeat();
@@ -261,7 +273,7 @@ class MacUtunController {
         }
       }
     }, 2000);
-    const command = '/bin/bash ' + [this.helperPath, 'start', this.configPath, this.stateDir, hevBin, this.pidsPath, this.logPath].map(shellQuote).join(' ');
+    const command = '/bin/bash ' + [this.helperPath, 'start', this.configPath, this.stateDir, hevBin, this.pidsPath, this.logPath, physicalIf, gateway].map(shellQuote).join(' ');
     const script = 'do shell script "' + appleQuote(command) + '" with administrator privileges';
     try {
       execFileSync('osascript', ['-e', script], { timeout: 120000, stdio: 'pipe' });
@@ -319,6 +331,7 @@ class MacUtunController {
 
 module.exports = {
   physicalInterface,
+  physicalGateway,
   physicalInterfaceActive,
   physicalIPv4,
   buildMacUtunSingBoxConfig,
