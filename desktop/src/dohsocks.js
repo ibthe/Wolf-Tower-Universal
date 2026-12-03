@@ -21,7 +21,7 @@ const DOH_ENDPOINTS = [
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
-// Тогда следующий запрос уходит в "мёртвый" сокет, оба DoH-сервера "не отвечают", и берётся системный DNS с подменой.
+// Тогда следующий запрос уходит в "мёртвый" сокет. Системный DNS не используется: только DoH или проверенный кэш.
 const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
 const dnsSources = new Map(); // hostname -> resolver-specific A answers
