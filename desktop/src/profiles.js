@@ -25,6 +25,19 @@ const LIBRARY = {
   'fake-md5+disorder': ['-f-1', '-S', '-d1+s'],
   'chain-fake-sni': ['-f-1', '-t', '8', '-n', 'www.iana.org', '-s1+s', '-s3+s', '-s6+s', '-s9+s', '-s12+s', '-s15+s', '-s20+s', '-s30+s'],
   'oob-sack': ['-s1', '-q1', '-Y', '-f-1', '-r1+s'],
+  // Дополнительные цепочки только для macOS: применяются лишь на уже поддерживаемых флагах ByeDPI.
+  'mac-split2+disorder': ['-s2+s', '-d1+s'],
+  'mac-split3+disorder': ['-s3+s', '-d1+s'],
+  'mac-split5+disorder': ['-s5+s', '-d1+s'],
+  'mac-disorder+split3': ['-d1+s', '-s3+s'],
+  'mac-disorder+split6': ['-d1+s', '-s6+s'],
+  'mac-oob+split': ['-o1+s', '-s3+s'],
+  'mac-oob+disorder': ['-o1+s', '-d3+s'],
+  'mac-tlsrec+split3': ['-r1+s', '-s3+s'],
+  'mac-tlsrec+disorder3': ['-r1+s', '-d3+s'],
+  'mac-tlsrec+oob': ['-r1+s', '-o1+s'],
+  'mac-chain-split': ['-s1+s', '-s3+s', '-s5+s', '-s7+s', '-s9+s', '-s12+s'],
+  'mac-chain-disorder': ['-d1+s', '-d3+s', '-d5+s', '-d7+s', '-d9+s'],
   // Только разделение TLS-записи по SNI, без трюков с TCP: самый мягкий вариант.
   tlsrec: ['-r1+s'],
   split: ['-s1+s'],
@@ -128,7 +141,15 @@ function parseConfig(json) {
     probeMinBytes: o.probe_min_bytes || 40000,
     probeBudgetMs: o.probe_budget_ms || 0,
   }));
-  const strategies = json.strategies || [];
+  const strategies = [...(json.strategies || [])];
+  if (process.platform === 'darwin') {
+    const macOnly = [
+      'mac-chain-split', 'mac-chain-disorder', 'mac-tlsrec+split3', 'mac-tlsrec+disorder3',
+      'mac-oob+split', 'mac-oob+disorder', 'mac-tlsrec+oob', 'mac-split3+disorder',
+      'mac-disorder+split3', 'mac-disorder+split6', 'mac-split2+disorder', 'mac-split5+disorder',
+    ];
+    strategies.splice(11, 0, ...macOnly.filter((name) => !strategies.includes(name)));
+  }
   const defaultStrategy = json.default_strategy || strategies[0];
   return { profiles, strategies, defaultStrategy };
 }
