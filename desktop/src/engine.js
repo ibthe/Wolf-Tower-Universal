@@ -233,6 +233,7 @@ class Engine extends EventEmitter {
     this.spec = null; // параметры запуска ByeDPI и маршрутов (для перезапуска на тех же портах)
     this.restarting = false;
     this.crashes = [];
+    this.dnsRefreshAt = new Map();
     this.health = new Health({ engine: this, log: (m) => this.log(m) });
   }
 
@@ -534,6 +535,25 @@ class Engine extends EventEmitter {
       }
     }
     return targets;
+  }
+
+  /**
+   * Обновляет DNS только у реально отказавших hostname. Не трогает процессы ByeDPI,
+   * listeners PAC и активные соединения остальных сервисов.
+   */
+  async refreshTargets(targets) {
+    if (!this.front || !Array.isArray(targets) || !targets.length) return false;
+    const now = Date.now();
+    const hosts = [...new Set(targets.map((t) => String(t.host || '').toLowerCase()).filter(Boolean))];
+    let attempted = false;
+    for (const host of hosts) {
+      const last = this.dnsRefreshAt.get(host) || 0;
+      if (now - last < 25000) continue;
+      this.dnsRefreshAt.set(host, now);
+      attempted = true;
+      await this.front.refreshHost(host);
+    }
+    return attempted;
   }
 
   /** Состояние для журнала в момент сбоя. */
