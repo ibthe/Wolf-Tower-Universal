@@ -314,7 +314,7 @@ function connectDirect(ip, port, timeoutMs = 8000, track = () => {}) {
 
 /** ByeDPI запущен с -X (IPv4-only); IPv6 оставляем только для прямого резервного пути. */
 function ipsForPath(path, ips) {
-  return path && path.direct ? ips : ips.filter((ip) => net.isIP(String(ip).split('%')[0]) === 4);
+  return path && (path.direct || path.ipv6) ? ips : ips.filter((ip) => net.isIP(String(ip).split('%')[0]) === 4);
 }
 
 /** path: { id, port } (ByeDPI) или { id: 'direct', direct: true }. */
@@ -416,7 +416,7 @@ function resetMemory() {
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
 async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup, doh6 = null) {
-  const resolveAaaa = doh6 || (doh === dohResolve ? (name) => dohResolve(name, 3000, 250, null, 'AAAA') : async () => ({ ips: [], ttl: 0 }));
+  const resolveAaaa = doh6;
   const literal = String(host).split('%')[0];
   if (net.isIP(literal)) return [literal];
   const fam = familyOf(host);
@@ -424,12 +424,12 @@ async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup
   const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
   const [v4, v6] = await Promise.allSettled([
     resolve4(host, doh, lookup),
-    resolve6(host, resolveAaaa, lookup),
+    resolveAaaa ? resolve6(host, resolveAaaa, lookup) : Promise.resolve([]),
   ]);
   const ownRaw = v4.status === 'fulfilled' ? v4.value : [];
   const own6 = v6.status === 'fulfilled' ? v6.value : [];
   if (!ownRaw.length && !own6.length && !fam && !rememberedIps.length) {
-    throw (v4.status === 'rejected' ? v4.reason : v6.reason);
+    throw (v4.status === 'rejected' ? v4.reason : v6.status === 'rejected' ? v6.reason : new Error('нет записей A'));
   }
   let out;
   if (fam) {
@@ -580,6 +580,7 @@ class DohSocks {
     doh = dohResolve,
     lookup = dns.promises.lookup,
     doh6 = null,
+    ipv6Upstream = false,
     staggerMs = 1500,
     connectTimeoutMs = 8000,
     firstByteMs = 6000,
@@ -599,7 +600,8 @@ class DohSocks {
     this.log = log;
     this.doh = doh;
     this.lookup = lookup;
-    this.doh6 = doh6 || (doh === dohResolve ? (name) => dohResolve(name, 3000, 250, null, 'AAAA') : async () => ({ ips: [], ttl: 0 }));
+    this.doh6 = doh6;
+    this.ipv6Upstream = !!ipv6Upstream;
     this.staggerMs = staggerMs;
     this.connectTimeoutMs = connectTimeoutMs;
     this.firstByteMs = firstByteMs;
@@ -772,10 +774,10 @@ class DohSocks {
 
   /** Пути к хосту по порядку: основной (свой ByeDPI маршрута или общий), затем запасные. */
   pathsFor(route) {
-    const list = [route ? { id: 'route', port: route.port } : { id: 'main', port: this.upstreamPort }];
+    const list = [route ? { id: 'route', port: route.port, ipv6: this.ipv6Upstream } : { id: 'main', port: this.upstreamPort, ipv6: this.ipv6Upstream }];
     if (route) {
       const fb = route.fallback || ['direct'];
-      if (fb.includes('main')) list.push({ id: 'main', port: this.upstreamPort });
+      if (fb.includes('main')) list.push({ id: 'main', port: this.upstreamPort, ipv6: this.ipv6Upstream });
     }
     if (this.directFallback && (!route || (route.fallback || ['direct']).includes('direct'))) list.push({ id: 'direct', direct: true });
     return list;
