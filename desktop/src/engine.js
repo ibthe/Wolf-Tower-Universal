@@ -5,10 +5,10 @@ const net = require('net');
 const path = require('path');
 const { buildGroups, enabledIds, supported, BASE, forName } = require('./profiles');
 const { PacServer } = require('./pac');
-const { DohSocks } = require('./dohsocks');
+const { DohSocks, dohResolve } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
 const { Health } = require('./health');
-const { physicalInterface, buildMacUtunSingBoxConfig, MacUtunSingBox, MacUtunController } = require('./macos-utun');
+const { physicalInterface, physicalIPv4, physicalGateway, buildMacUtunSingBoxConfig, MacUtunSingBox, MacUtunController } = require('./macos-utun');
 
 const VIDEO_DOMAINS = ['googlevideo.com', 'c.youtube.com'];
 const { NativeEngineProcess, WinwsEngineProcess, effectiveDesktopEngine } = require('./native-engines');
@@ -408,7 +408,9 @@ class Engine extends EventEmitter {
         await sysproxy.restore(this.store, (m) => this.log(m));
       }
       const physicalIf = physicalInterface();
-      this.log('Физический интерфейс для обхода туннеля: ' + physicalIf);
+      const physicalIp = physicalIPv4(physicalIf);
+      const physicalGw = physicalGateway();
+      this.log('Физический интерфейс для обхода туннеля: ' + physicalIf + ' (' + physicalIp + '), gateway=' + physicalGw);
       this.byedpiEnv = { WT_BIND_INTERFACE: physicalIf };
       const fallback = active.find((s) => s.profile.id === 'whatsapp') || active[0];
       const base = BASE.filter((x) => x !== '-X'); // сохраняем IPv6 в полном TUN-режиме
@@ -433,7 +435,7 @@ class Engine extends EventEmitter {
           name: service.profile.name,
           domains: service.profile.domains.map((x) => x.toLowerCase()),
           args: [...base, ...buildGroups([service])],
-          fallback: ['direct'],
+          fallback: ['main'],
           port: 0,
         });
       }
@@ -444,16 +446,32 @@ class Engine extends EventEmitter {
         extras,
       };
       if (!(await this.launchByedpi())) throw new Error('Не удалось запустить ByeDPI');
-      const routes = [
-        ...this.spec.extras.map((e) => ({ id: e.id, port: e.port, domains: e.domains })),
-        { id: fallback.profile.id, port: this.spec.port, domains: fallback.profile.domains },
-      ];
+      // Hev's mapped DNS preserves the hostname. Resolve it via fixed-IP DoH endpoints
+      // bound to the physical address; never fall back to system DNS (which points at mapdns).
+      this.front = new DohSocks({
+        upstreamPort: this.spec.port,
+        routes: this.spec.extras.map((e) => ({
+          name: e.name,
+          domains: e.domains,
+          port: e.port,
+          fallback: e.fallback || ['main'],
+        })),
+        listeners: ['main'],
+        log: (m) => this.log(m),
+        doh: (name) => dohResolve(name, 3000, 250, physicalIp),
+        lookup: async () => { throw new Error('system DNS disabled in full utun mode to prevent mapdns recursion'); },
+        directFallback: false,
+        known: this.store.get('knownGoodIps', {}),
+        onKnown: (ips) => this.store.set('knownGoodIps', ips),
+      });
+      await this.front.start();
+      this.socksPort = this.front.port;
       const singboxPort = await freePort();
       const singboxConfig = buildMacUtunSingBoxConfig({
         inboundPort: singboxPort,
         physicalIf,
-        fallbackTag: fallback.profile.id,
-        routes,
+        tcpProxyPort: this.front.port,
+        youtubeEnabled: active.some((s) => s.profile.id === 'youtube'),
       });
       this.macSingBox = new MacUtunSingBox({
         resourcesDir: this.resourcesDir,
@@ -470,6 +488,7 @@ class Engine extends EventEmitter {
         resourcesDir: this.resourcesDir,
         userDataPath: this.userDataPath,
         physicalIf,
+        physicalGateway: physicalGw,
         log: (m) => this.log(m),
         onFailure: (reason) => {
           if (!this.running || this.restarting) return;
@@ -477,7 +496,7 @@ class Engine extends EventEmitter {
           this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка аварийной остановки utun: ' + e.message));
         },
       });
-      await this.macTun.start({ socksPort: this.macSingBox.port, pids });
+      await this.macTun.start({ socksPort: this.macSingBox.port, pids, physicalIf, physicalGateway: physicalGw });
       this.socksPort = this.macSingBox.port;
       this.running = true;
       this.macosUtunStarting = false;
@@ -501,6 +520,7 @@ class Engine extends EventEmitter {
         await this.macSingBox.stop().catch(() => {});
         this.macSingBox = null;
       }
+      await this.stopFront();
       await this.stopExtras();
       if (this.bye) {
         await this.bye.stop().catch(() => {});
