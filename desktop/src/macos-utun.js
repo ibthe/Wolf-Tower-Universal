@@ -27,25 +27,21 @@ function physicalInterfaceActive(name) {
   }
 }
 
-function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, fallbackTag, routes }) {
-  if (!Number.isInteger(inboundPort) || inboundPort < 1 || inboundPort > 65535) throw new Error('Некорректный SOCKS-порт sing-box');
-  if (!/^[a-z0-9_.-]+$/i.test(physicalIf)) throw new Error('Некорректное имя физического интерфейса');
-  const tags = new Set(['udp-direct']);
-  const outbounds = [];
-  const rules = [{ action: 'sniff' }];
-  for (const route of routes) {
-    if (!route || !/^[a-z0-9_.-]+$/.test(route.id) || !Number.isInteger(route.port)) throw new Error('Некорректный ByeDPI route');
-    const tag = 'byedpi-' + route.id;
-    if (tags.has(tag)) throw new Error('Повторяющийся outbound: ' + tag);
-    tags.add(tag);
-    outbounds.push({ type: 'socks', tag, server: '127.0.0.1', server_port: route.port, version: '5' });
-    if (route.domains && route.domains.length) {
-      const domains = [...new Set(route.domains.map((x) => String(x).toLowerCase()))];
-      if (domains.some((x) => !/^[a-z0-9.-]+$/.test(x))) throw new Error('Некорректный домен маршрута ' + route.id);
-      rules.push({ domain_suffix: domains, network: 'tcp', outbound: tag });
-    }
+function physicalIPv4(name) {
+  const out = execFileSync('ifconfig', [name], { encoding: 'utf8', timeout: 3000 });
+  const matches = [...out.matchAll(/\\binet\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)/g)].map((x) => x[1]);
+  const address = matches.find((x) => !x.startsWith('127.'));
+  if (!address) throw new Error('На физическом интерфейсе ' + name + ' нет IPv4-адреса для привязки DoH');
+  return address;
+}
+
+function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, tcpProxyPort, youtubeEnabled = false }) {
+  for (const [name, value] of [['SOCKS-порт sing-box', inboundPort], ['TCP front port', tcpProxyPort]]) {
+    if (!Number.isInteger(value) || value < 1 || value > 65535) throw new Error('Некорректный ' + name);
   }
-  if (routes.some((x) => (x.domains || []).some((d) => d === 'googlevideo.com' || d === 'c.youtube.com'))) {
+  if (!/^[a-z0-9_.-]+$/i.test(physicalIf)) throw new Error('Некорректное имя физического интерфейса');
+  const rules = [{ action: 'sniff' }];
+  if (youtubeEnabled) {
     rules.push({
       domain_suffix: ['googlevideo.com', 'c.youtube.com'],
       network: 'udp',
@@ -53,16 +49,15 @@ function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, fallbackTag, route
       action: 'reject',
     });
   }
-  const fallbackRoute = routes.find((x) => x.id === fallbackTag);
-  if (!fallbackRoute) throw new Error('Не найден fallback ByeDPI route: ' + fallbackTag);
-  const fallbackOutbound = 'byedpi-' + fallbackTag;
-  outbounds.push({ type: 'direct', tag: 'udp-direct', bind_interface: physicalIf });
-  rules.push({ network: 'tcp', outbound: fallbackOutbound });
+  rules.push({ network: 'tcp', outbound: 'tcp-proxy' });
   rules.push({ network: 'udp', outbound: 'udp-direct' });
   return {
     log: { level: 'info', timestamp: true },
     inbounds: [{ type: 'mixed', tag: 'wolf-tun-in', listen: '127.0.0.1', listen_port: inboundPort }],
-    outbounds,
+    outbounds: [
+      { type: 'socks', tag: 'tcp-proxy', server: '127.0.0.1', server_port: tcpProxyPort, version: '5' },
+      { type: 'direct', tag: 'udp-direct', bind_interface: physicalIf },
+    ],
     route: { rules, final: 'udp-direct' },
   };
 }
@@ -325,6 +320,7 @@ class MacUtunController {
 module.exports = {
   physicalInterface,
   physicalInterfaceActive,
+  physicalIPv4,
   buildMacUtunSingBoxConfig,
   buildHevConfig,
   MacUtunSingBox,
