@@ -185,7 +185,7 @@ class DpiVpnService : VpnService() {
             for ((profile, strategy) in dedicated) {
                 val port = Ports.free()
                 val extra = ByeDpiProcess(this)
-                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(strategy), ::appendLog)) {
+                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forService(profile.id, strategy), ::appendLog)) {
                     fail("Не удалось запустить отдельный TCP-маршрут для ${profile.name}")
                     return
                 }
@@ -233,7 +233,7 @@ class DpiVpnService : VpnService() {
             for ((p, st) in dedicatedSelection()) {
                 val port = Ports.free()
                 val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forService(p.id, st), ::appendLog)) {
                     fail(tr("ByeDPI не запустился"))
                     return
                 }
@@ -298,8 +298,11 @@ class DpiVpnService : VpnService() {
         }
         appendLog("Стратегии: " + selection.joinToString { "${it.first.name}=${it.second}" })
 
-        val ded = dedicatedSelection(selection)
-        return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(selection.filter { it !in ded })
+        val plan = ServiceRoutePolicy.plan(selection)
+        if (plan.whatsappNoSniFallback) {
+            appendLog("WhatsApp: включён no-SNI fallback через основной ByeDPI; известные домены сервисов идут отдельными маршрутами")
+        }
+        return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(plan.mainSelection)
     }
 
     /**
@@ -317,13 +320,13 @@ class DpiVpnService : VpnService() {
     }
 
     /**
-     * Сервисы с match_all (WhatsApp) получают отдельный ByeDPI outbound, если одновременно включено несколько сервисов.
-     * sing-box выбирает его по домену до передачи TCP-соединения; при одном сервисе фильтр не нужен.
+     * Выделенные процессы для доменных маршрутов. При нескольких сервисах с WhatsApp
+     * основной процесс остаётся без SNI-фильтра и использует стратегию WhatsApp как fallback;
+     * известные домены каждого активного сервиса направляются в отдельный процесс.
      */
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
         if (activeEngine != Engines.BYEDPI) return emptyList()
-        val active = selection.filter { it.second != "none" }
-        return if (selection.size > 1) active.filter { it.first.matchAll } else emptyList()
+        return ServiceRoutePolicy.plan(selection).dedicatedSelection
     }
 
     private fun currentSelection(): List<Pair<Profile, String>> {
