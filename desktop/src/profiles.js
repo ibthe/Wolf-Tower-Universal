@@ -25,6 +25,19 @@ const LIBRARY = {
   'fake-md5+disorder': ['-f-1', '-S', '-d1+s'],
   'chain-fake-sni': ['-f-1', '-t', '8', '-n', 'www.iana.org', '-s1+s', '-s3+s', '-s6+s', '-s9+s', '-s12+s', '-s15+s', '-s20+s', '-s30+s'],
   'oob-sack': ['-s1', '-q1', '-Y', '-f-1', '-r1+s'],
+  // Дополнительные цепочки только для macOS: применяются лишь на уже поддерживаемых флагах ByeDPI.
+  'mac-split2+disorder': ['-s2+s', '-d1+s'],
+  'mac-split3+disorder': ['-s3+s', '-d1+s'],
+  'mac-split5+disorder': ['-s5+s', '-d1+s'],
+  'mac-disorder+split3': ['-d1+s', '-s3+s'],
+  'mac-disorder+split6': ['-d1+s', '-s6+s'],
+  'mac-oob+split': ['-o1+s', '-s3+s'],
+  'mac-oob+disorder': ['-o1+s', '-d3+s'],
+  'mac-tlsrec+split3': ['-r1+s', '-s3+s'],
+  'mac-tlsrec+disorder3': ['-r1+s', '-d3+s'],
+  'mac-tlsrec+oob': ['-r1+s', '-o1+s'],
+  'mac-chain-split': ['-s1+s', '-s3+s', '-s5+s', '-s7+s', '-s9+s', '-s12+s'],
+  'mac-chain-disorder': ['-d1+s', '-d3+s', '-d5+s', '-d7+s', '-d9+s'],
   // Только разделение TLS-записи по SNI, без трюков с TCP: самый мягкий вариант.
   tlsrec: ['-r1+s'],
   split: ['-s1+s'],
@@ -76,26 +89,41 @@ function forName(name) {
 }
 
 /**
+ * Одинаковый UI-пункт не означает одинаковый набор пакетов для разных протоколов.
+ * UDP-флаг -a1 относится к UDP/STUN и не должен добавляться к TLS-соединениям YouTube/Instagram.
+ * Для них сохраняем длинные TCP/TLS-цепочки; WhatsApp получает UDP-вариант для чатового профиля.
+ */
+const SERVICE_STRATEGY_MAP = {
+  youtube: { 'disorder+udp': 'chain-tlsrec', 'chain+udp': 'chain-tlsrec', 'disorder0+udp': 'chain-tlsrec', 'split+udp': 'chain-tlsrec' },
+  instagram: { 'disorder+udp': 'chain-mix2', 'chain+udp': 'chain-mix2', 'disorder0+udp': 'chain-mix2', 'split+udp': 'chain-mix2' },
+};
+
+function forService(profileId, strategy) {
+  const mapped = (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
+  return forName(mapped);
+}
+
+/**
  * Своя стратегия для каждого сервиса: группы опций ByeDPI, разделённые --auto=none.
  * Группа по доменам срабатывает по SNI; для сервисов с ip_ranges (Telegram) добавляется
  * вторая группа по IP-диапазонам. selection: [{ profile, strategy }]
  */
 function buildGroups(selection) {
   const out = [];
-  const group = (flag, value, strategy) => {
+  const group = (profileId, flag, value, strategy) => {
     if (out.length) out.push('--auto=none');
-    out.push(flag, ':' + value, ...forName(strategy));
+    out.push(flag, ':' + value, ...forService(profileId, strategy));
   };
   const active = selection.filter((s) => s.strategy !== 'none');
   // Один активный сервис с match_all: без фильтра по SNI, иначе соединения без SNI (чат WhatsApp) не получают обхода.
   if (active.length === 1 && active[0].profile.matchAll) {
-    out.push(...forName(active[0].strategy));
+    out.push(...forService(active[0].profile.id, active[0].strategy));
     return out;
   }
   for (const { profile, strategy } of selection) {
     if (strategy === 'none') continue;
-    if (profile.domains.length) group('--hosts', profile.domains.join(' '), strategy);
-    if (profile.ipRanges.length) group('--ipset', profile.ipRanges.join(' '), strategy);
+    if (profile.domains.length) group(profile.id, '--hosts', profile.domains.join(' '), strategy);
+    if (profile.ipRanges.length) group(profile.id, '--ipset', profile.ipRanges.join(' '), strategy);
   }
   return out;
 }
@@ -113,8 +141,16 @@ function parseConfig(json) {
     probeMinBytes: o.probe_min_bytes || 40000,
     probeBudgetMs: o.probe_budget_ms || 0,
   }));
-  const strategies = json.strategies || [];
-  const defaultStrategy = strategies[0];
+  const strategies = [...(json.strategies || [])];
+  if (process.platform === 'darwin') {
+    const macOnly = [
+      'mac-chain-split', 'mac-chain-disorder', 'mac-tlsrec+split3', 'mac-tlsrec+disorder3',
+      'mac-oob+split', 'mac-oob+disorder', 'mac-tlsrec+oob', 'mac-split3+disorder',
+      'mac-disorder+split3', 'mac-disorder+split6', 'mac-split2+disorder', 'mac-split5+disorder',
+    ];
+    strategies.splice(11, 0, ...macOnly.filter((name) => !strategies.includes(name)));
+  }
+  const defaultStrategy = json.default_strategy || strategies[0];
   return { profiles, strategies, defaultStrategy };
 }
 
@@ -152,4 +188,4 @@ function enabledIds(config, store) {
   return Array.isArray(saved) ? all.filter((id) => saved.includes(id)) : all;
 }
 
-module.exports = { BASE, supported, enabledIds, LIBRARY, forName, parseRaw, buildGroups, parseConfig, loadConfig };
+module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig };

@@ -2,7 +2,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, clipboard, shell, 
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./src/store');
-const { loadConfig, forName, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
+const { loadConfig, forName, buildGroups, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
 const { Engine, ByeDpi, freePort } = require('./src/engine');
 const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engines');
 const i18n = require('./src/i18n');
@@ -146,7 +146,7 @@ async function runProbe() {
       diagnostics,
       makeProcess: () => new ByeDpi(engine.bin),
       freePort,
-      forName: (s) => [...BASE, ...forName(s)],
+      forName: (s) => [...BASE, ...buildGroups(profiles.map((profile) => ({ profile, strategy: s })))],
       profiles,
       candidates,
       isCancelled: () => probeCancel,
