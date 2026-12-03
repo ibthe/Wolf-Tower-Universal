@@ -604,9 +604,11 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       assert.ok(await fetchVia('youtube'), 'TLS через ByeDPI с цепочкой разрезов');
       step = 'TLS instagram';
       assert.ok(await fetchVia('instagram'));
+      const frontBefore = engine.front;
       const before = { ...engine.front.ports };
       const pacBefore = engine.pac.content;
       assert.strictEqual(await engine.softRestart('тест'), true, logs.join('\n'));
+      assert.strictEqual(engine.front, frontBefore, 'локальный SOCKS-переходник не перезапускался');
       assert.deepStrictEqual(engine.front.ports, before, 'порты те же');
       assert.strictEqual(engine.pac.content, pacBefore, 'PAC не менялся');
       step = 'после перезапуска';
@@ -617,6 +619,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       step = 'ByeDPI убит';
       for (let i = 0; i < 50 && (engine.bye === old || engine.restarting); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(engine.running && engine.bye !== old && !engine.bye.exited, 'ByeDPI поднят заново: ' + logs.slice(-6).join(' | '));
+      assert.strictEqual(engine.front, frontBefore, 'после падения ByeDPI локальный SOCKS listener остался тем же');
       step = 'после самовосстановления';
       assert.ok(await fetchVia('youtube'));
       } catch (e) {
@@ -756,6 +759,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     });
 
   await test('DNS-переходник: закрытый провайдером адрес пропускается, берётся рабочий', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.7'], seen);
     const front = new DohSocks({ directFallback: false,
@@ -774,11 +778,12 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('DNS-переходник: отменённая медленная попытка не помечает IP как заблокированный', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSocksUpstream(['203.0.113.41'], seen);
     const winner = await raceConnect(fake.address().port, ['203.0.113.41', '127.0.0.1'], 443, {
       staggerMs: 80,
-      timeoutMs: 500,
+      timeoutMs: 2000,
     });
     assert.strictEqual(winner.ip, '127.0.0.1');
     winner.up.destroy();
@@ -925,6 +930,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     });
 
   await test('DNS-переходник: сервер принял соединение, но молчит на ClientHello: запрос повторяется на другом адресе', async () => {
+    dohHealth.resetMemory();
     const seen = [];
     const fake = await fakeSilentUpstream(['203.0.113.31'], seen);
     const front = new DohSocks({ directFallback: false,
@@ -1356,18 +1362,70 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     fake.close();
   });
 
-  await test('DNS-переходник: IP с реальным TCP-таймаутом уходит после быстрых и неизвестных адресов', () => {
-    dohHealth.resetMemory();
-    dohHealth.markSlow('203.0.113.90');
-    assert.deepStrictEqual(
-      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
-      ['203.0.113.91', '203.0.113.90']
-    );
-    dohHealth.resetMemory();
-    assert.deepStrictEqual(
-      dohHealth.rankIps(['203.0.113.90', '203.0.113.91']),
-      ['203.0.113.90', '203.0.113.91']
-    );
+  await test('движок: softRestart сохраняет локальный SOCKS listener и меняет только upstream ByeDPI', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    let resetCount = 0;
+    let stopFrontCalls = 0;
+    let launchFrontCalls = 0;
+    const front = {
+      ports: { youtube: 41001, 'youtube-video': 41002 },
+      port: 41001,
+      upstreamPort: 18080,
+      routes: [],
+      servers: new Map([
+        ['youtube', { listening: true }],
+        ['youtube-video', { listening: true }],
+      ]),
+      resetState() { resetCount++; },
+      snapshot() {
+        return {
+          total: 0,
+          byLabel: {},
+          oldestMs: 0,
+          ports: this.ports,
+          counters: { silent: 0, hedgeWins: 0, directWins: 0, killedIdle: 0, killedStalled: 0, fastFail: 0 },
+          doh: { ok: 0, fail: 0, lastErr: '', lastOk: 0, stale: 0, system: 0 },
+        };
+      },
+      seq: 0,
+    };
+    eng.front = front;
+    eng.socksPort = front.port;
+    eng.running = true;
+    eng.spec = {
+      sel: [],
+      port: 18080,
+      extras: [{ name: 'YouTube video CDN', domains: ['googlevideo.com'], port: 19000, fallback: ['main', 'direct'] }],
+    };
+    eng.bye = { stop: async () => {} };
+    eng.extra = [{}];
+    eng.stopFront = async () => { stopFrontCalls++; eng.front = null; };
+    eng.stopExtras = async () => { eng.extra = []; };
+    eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+    eng.launchFront = async () => { launchFrontCalls++; throw new Error('переходник не должен перезапускаться'); };
+
+    assert.strictEqual(await eng.softRestart('unit test'), true);
+    assert.strictEqual(eng.front, front, 'тот же объект SOCKS-переходника');
+    assert.strictEqual(eng.socksPort, 41001);
+    assert.strictEqual(stopFrontCalls, 0, 'локальные listeners не закрывались');
+    assert.strictEqual(launchFrontCalls, 0, 'новый SOCKS-переходник не создавался');
+    assert.strictEqual(resetCount, 2, 'состояние очищено до и после перезапуска ByeDPI');
+    assert.strictEqual(front.upstreamPort, 18080);
+    assert.deepStrictEqual(front.routes, [{
+      name: 'YouTube video CDN',
+      domains: ['googlevideo.com'],
+      port: 19000,
+      fallback: ['main', 'direct'],
+    }]);
+    assert.strictEqual(eng.restarting, false);
+    eng.health.results = {
+      'youtube:media:rr3.googlevideo.com': { ok: true, statusCode: 403, ms: 120 },
+      'whatsapp:web:web.whatsapp.com': { ok: false, why: 'TCP timeout' },
+    };
+    const report = eng.describeState().join('\n');
+    assert.ok(report.includes('youtube:media:rr3.googlevideo.com: HTTP 403'), report);
+    assert.ok(report.includes('whatsapp:web:web.whatsapp.com: TCP timeout'), report);
   });
 
   console.log(results.join('\n'));

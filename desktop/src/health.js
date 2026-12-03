@@ -184,7 +184,7 @@ class Health {
         this.results[t.id] = { ...r, at: Date.now() };
         this.streak[t.id] = r.ok ? 0 : (this.streak[t.id] || 0) + 1;
         if (r.ok) okCount++;
-        parts.push(r.ok ? `${t.name} ок ${r.ms} мс` : `${t.name} НЕТ (${r.why})`);
+        parts.push(r.ok ? `${t.name} ок HTTP ${r.statusCode || '?'} (${r.ms} мс)` : `${t.name} НЕТ (${r.why})`);
       });
       const sig = targets.map((t, i) => (res[i].ok ? '1' : '0')).join('');
       if (sig !== this.last || okCount < targets.length) {

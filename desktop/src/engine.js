@@ -416,14 +416,26 @@ class Engine extends EventEmitter {
     return front;
   }
 
-  /** Перезапуск ByeDPI и переходника на тех же портах, PAC и системные настройки не трогаются. */
+  /** Перезапуск ByeDPI за работающим SOCKS-переходником; живые локальные listeners не закрываются. */
   async softRestart(reason) {
     if (!this.spec || this.restarting || !this.running) return false;
     this.restarting = true;
     this.log('Перезапуск конвейера: ' + reason);
     try {
-      const prev = this.front ? { ...this.front.ports } : {};
-      await this.stopFront();
+      const existingFront = this.front;
+      const prev = existingFront ? { ...existingFront.ports } : {};
+      const keepFront = !!(
+        existingFront &&
+        existingFront.servers &&
+        existingFront.servers.size === Object.keys(existingFront.ports || {}).length &&
+        [...existingFront.servers.values()].every((server) => server.listening)
+      );
+
+      // Не закрываем локальные SOCKS listeners при обычном восстановлении ByeDPI:
+      // Firefox может надолго исключить PAC-прокси после отказа самого proxy endpoint.
+      if (keepFront) existingFront.resetState();
+      else if (existingFront) await this.stopFront();
+
       await this.stopExtras();
       if (this.bye) {
         const b = this.bye;
@@ -431,10 +443,26 @@ class Engine extends EventEmitter {
         await b.stop();
       }
       if (!(await this.launchByedpi())) throw new Error('ByeDPI не запустился');
-      const front = await this.launchFront(prev);
-      if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
-        this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
-        this.log('Порты переходника изменились, PAC обновлён');
+
+      if (keepFront) {
+        existingFront.upstreamPort = this.spec.port;
+        existingFront.routes = this.spec.extras.map((r) => ({
+          name: r.name,
+          domains: r.domains,
+          port: r.port,
+          fallback: r.fallback,
+        }));
+        // Убираем временные ошибки, которые могли накопиться, пока ByeDPI перезапускался.
+        existingFront.resetState();
+        this.front = existingFront;
+        this.socksPort = existingFront.port;
+        this.log('Локальные SOCKS-порты сохранены; ByeDPI восстановлен за переходником');
+      } else {
+        const front = await this.launchFront(prev);
+        if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
+          this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
+          this.log('Порты переходника изменились, PAC обновлён');
+        }
       }
       this.log('Конвейер перезапущен');
       return true;
@@ -467,7 +495,7 @@ class Engine extends EventEmitter {
     this.emit('changed');
   }
 
-  /** Что проверять сторожу: по узлу на каждый сервис со своей стратегией, через порт этого сервиса. */
+  /** Что проверять сторожу: основной адрес и отдельный media/CDN-маршрут каждого сервиса. */
   healthTargets() {
     if (!this.spec || !this.front) return [];
     const targets = [];
@@ -515,6 +543,11 @@ class Engine extends EventEmitter {
       out.push(`DoH: успешно ${d.ok}, ошибок ${d.fail}${d.lastErr ? ' (' + d.lastErr + ')' : ''}, последний успех ${ago(d.lastOk)}, из кэша про запас ${d.stale}, системный DNS ${d.system}`);
     }
     out.push(`PAC запрошен ${this.pac.fetches} раз, последний ${this.pac.lastFetch ? Math.round((Date.now() - this.pac.lastFetch) / 1000) + ' с назад' : 'никогда'}`);
+    const healthEntries = Object.entries(this.health.results || {});
+    if (healthEntries.length) {
+      const summary = healthEntries.map(([id, r]) => `${id}: ${r.ok ? 'HTTP ' + (r.statusCode || '?') + ' (' + r.ms + ' мс)' : (r.why || 'нет ответа')}`).join('; ');
+      out.push('HTTP-проверки маршрутов: ' + summary);
+    }
     out.push(`Максимальная задержка цикла событий: ${this.health.maxLag} мс`);
     sysproxy.quickCheck(this.pac.url).then((r) => this.log('  Системный прокси: ' + (r.ok ? 'наш PAC активен' : 'ИЗМЕНЁН: ' + r.detail) + (r.manual && r.manual.length ? '; заданы ручные прокси: ' + r.manual.join(', ') : '')));
     return out;

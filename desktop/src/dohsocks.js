@@ -276,23 +276,12 @@ const byHealth = (ips) => {
   return healthy.length ? healthy : ips;
 };
 
-const markSlow = (ip) => slowUntil.set(ip, Date.now() + SLOW_IP_MS);
-const isSlow = (ip) => (slowUntil.get(ip) || 0) > Date.now();
-function rankIps(ips) {
-  const now = Date.now();
-  return ips.map((ip, index) => ({ ip, index, rank: isBad(ip) || isSlow(ip) ? 2 : (pathGoodIp.get(ip)?.exp > now ? 0 : 1) }))
-    .sort((a, b) => a.rank - b.rank || a.index - b.index)
-    .map((x) => x.ip);
-}
-
 // Пути к одному адресу: через ByeDPI сервиса, через основной ByeDPI, напрямую. Что сработало, запоминаем:
 // стратегия, которой не отвечает один узел, может отлично работать на другом, а у узла внутри сети провайдера
 // прямое соединение нередко единственное, что работает.
 const PATH_BAD_MS = 10 * 60 * 1000;
 const PATH_GOOD_MS = 30 * 60 * 1000;
 const HOST_RETRY_MS = 30 * 1000; // после исчерпания всех путей не ждём таймауты на каждом повторном запросе
-const SLOW_IP_MS = 2 * 60 * 1000; // TCP-узел с реальным таймаутом временно уходит в конец списка
-const slowUntil = new Map();
 const pathBad = new Map(); // "ip|путь" -> время, до которого путь считаем молчащим
 const pathGoodIp = new Map(); // ip -> { id, exp }
 const pathGoodGroup = new Map(); // группа хостов -> { id, exp }
@@ -328,7 +317,6 @@ function resetMemory() {
   pathBad.clear();
   pathGoodIp.clear();
   pathGoodGroup.clear();
-  slowUntil.clear();
   cache.clear();
   inflight.clear();
 }
@@ -361,7 +349,7 @@ async function candidateIps(host, doh) {
   }
   // Сначала адреса, с которых именно этот hostname уже отдавал данные; DNS может вернуть мёртвый edge.
   out = [...rememberedIps, ...out];
-  const list = rankIps([...new Set(out)]);
+  const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
   return list.slice(0, 6);
 }
@@ -394,7 +382,6 @@ function raceConnect(upstreamPort, ips, port, { staggerMs = 1500, timeoutMs = 80
         lastErr = e;
         finished++;
         if (done) return; // не штрафуем попытки, отменённые после победы другого IP
-        markSlow(ip);
         if (started < ips.length) next();
         else if (finished >= ips.length) {
           done = true;
@@ -1081,5 +1068,5 @@ module.exports = {
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood, markSlow, isSlow, slowUntil, rankIps },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood },
 };
