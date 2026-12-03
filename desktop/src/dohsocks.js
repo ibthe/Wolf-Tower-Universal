@@ -339,9 +339,13 @@ const FAMILIES = [
   },
   {
     key: 'whatsapp-web',
-    // Не смешиваем запомненные рабочие IP Instagram/Facebook с адресами WhatsApp.
+    // Отдельный пул адресов только для WhatsApp. Instagram family и её кэш не затрагиваются.
+    // Meta edge-хосты используются только как источники дополнительных IP; исходный TLS SNI сохраняется.
     suffixes: ['whatsapp.com', 'wa.me', 'static.whatsapp.net', 'mmg.whatsapp.net', 'pps.whatsapp.net', 'cdn.whatsapp.net', 'crashlogs.whatsapp.net'],
-    siblings: ['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net'],
+    siblings: ['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net', 'www.facebook.com', 'graph.facebook.com', 'static.xx.fbcdn.net', 'connect.facebook.net'],
+    ownLimit: 6,
+    siblingLimit: 8,
+    maxIps: 12,
   },
 ];
 
@@ -438,17 +442,19 @@ async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup
     const healthyOwn = ownRaw.filter((ip) => !isBad(ip));
     const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
     const good = familyGood.get(fam.key);
-    const healthy = [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)];
+    const ownLimit = fam.ownLimit || 2;
+    const siblingLimit = fam.siblingLimit || 3;
+    const healthy = [...healthyOwn.slice(0, ownLimit), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, siblingLimit)];
     out = healthy.length
       ? [...healthy, ...own6]
-      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3), ...ownRaw.slice(2, 3), ...own6];
+      : [...ownRaw.slice(0, ownLimit), ...(good ? [good] : []), ...siblingRaw.slice(0, siblingLimit), ...ownRaw.slice(ownLimit, ownLimit + 1), ...own6];
   } else {
     out = [...byHealth(ownRaw).slice(0, 4), ...own6];
   }
   out = [...rememberedIps, ...out];
   const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
-  return list.slice(0, 6);
+  return list.slice(0, fam ? (fam.maxIps || 6) : 6);
 }
 
 /**
@@ -896,7 +902,7 @@ class DohSocks {
    * Вариант, молчавший весь свой таймаут, помечается молчащим.
    * Возвращает { conn, reply } или null.
    */
-  firstReply(client, hello, first, { host, port, ips, rec, group, paths }) {
+  firstReply(client, hello, first, { host, port, ips, rec, group, paths, route }) {
     return new Promise((resolve) => {
       const firstPath = first.path || { id: 'main' };
       let extras = [];
@@ -909,7 +915,8 @@ class DohSocks {
           const candidatePath = orderPaths(paths, group, ip).find((p) => ipsForPath(p, [ip]).length);
           if (candidatePath) extras.push({ ip, path: candidatePath });
         }
-        extras = extras.slice(0, Math.max(0, this.maxAttempts - 1));
+        const maxAttempts = route && Number.isInteger(route.maxAttempts) ? route.maxAttempts : this.maxAttempts;
+        extras = extras.slice(0, Math.max(0, maxAttempts - 1));
       }
       const tried = [`${first.ip}/${firstPath.id}`];
       const attempts = [];
@@ -1056,7 +1063,7 @@ class DohSocks {
     }
     const isTls = hello && hello.length > 2 && hello[0] === 0x16 && hello[1] === 0x03;
     if (isTls) {
-      const win = await this.firstReply(client, hello, cur, { host, port, ips, rec, group, paths });
+      const win = await this.firstReply(client, hello, cur, { host, port, ips, rec, group, paths, route });
       if (client.destroyed) return;
       if (!win) {
         this.counters.silent++;
