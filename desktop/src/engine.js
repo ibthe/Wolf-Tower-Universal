@@ -92,9 +92,10 @@ function canConnect(port) {
 
 /** Один процесс ByeDPI (SOCKS5 на localhost). */
 class ByeDpi extends EventEmitter {
-  constructor(bin) {
+  constructor(bin, env = {}) {
     super();
     this.bin = bin;
+    this.env = env;
     this.proc = null;
     this.exited = true;
     this.exitCode = null;
@@ -131,7 +132,7 @@ class ByeDpi extends EventEmitter {
     this.emit('log', `Запуск ByeDPI на порту ${port}: ${args.join(' ')}`);
     let proc;
     try {
-      proc = spawn(this.bin, ['-i', '127.0.0.1', '-p', String(port), ...args], { windowsHide: true });
+      proc = spawn(this.bin, ['-i', '127.0.0.1', '-p', String(port), ...args], { windowsHide: true, env: { ...process.env, ...this.env } });
     } catch (e) {
       this.lastError = e.message;
       this.emit('log', `Ошибка запуска: ${e.message}`);
@@ -230,6 +231,9 @@ class Engine extends EventEmitter {
     this.socksPort = 0;
     this.nativeProc = null;
     this.winwsProc = null;
+    this.macTun = null;
+    this.macSingBox = null;
+    this.byedpiEnv = {};
     this.spec = null; // параметры запуска ByeDPI и маршрутов (для перезапуска на тех же портах)
     this.restarting = false;
     this.crashes = [];
@@ -382,12 +386,12 @@ class Engine extends EventEmitter {
   /** Запускает основной ByeDPI и отдельные ByeDPI маршрутов по this.spec. true, если все поднялись. */
   async launchByedpi() {
     const spec = this.spec;
-    const bye = new ByeDpi(this.bin);
+    const bye = new ByeDpi(this.bin, this.byedpiEnv);
     bye.on('log', (l) => this.log('byedpi: ' + l));
     if (!(await bye.start(spec.port, spec.args))) return false;
     this.bye = bye;
     for (const e of spec.extras) {
-      const extra = new ByeDpi(this.bin);
+      const extra = new ByeDpi(this.bin, this.byedpiEnv);
       extra.on('log', (l) => this.log(`byedpi (${e.name}): ` + l));
       const dport = e.port && (await canListen(e.port)) ? e.port : await freePort();
       if (!(await extra.start(dport, e.args))) {
