@@ -121,7 +121,7 @@ object AutoProbe {
                 batch.forEach { strategy ->
                     val port = Ports.free()
                     val proc = ByeDpiProcess(ctx)
-                    if (proc.start(port, StrategyArgs.BASE + StrategyArgs.forName(strategy)) { }) {
+                    if (proc.start(port, StrategyArgs.BASE + StrategyArgs.buildGroups(profiles.map { it to strategy })) { }) {
                         // Проба идёт через DNS-переходник, как рабочий режим (адреса через DoH, запасные адреса)
                         val shimPort = Ports.free()
                         val shim = DohSocksShim(
