@@ -56,6 +56,38 @@ data class WarpAccount(
 }
 
 /** Конфигурации sing-box: локальный SOCKS5 (mixed) на 127.0.0.1, дальше прямой выход с фрагментацией TLS или WARP. */
+internal data class SingBoxTransportRule(
+    val domainSuffix: List<String> = emptyList(),
+    val network: String? = null,
+    val port: Int? = null,
+    val action: String,
+    val outbound: String? = null,
+)
+
+/** Pure routing policy shared by config generation and unit tests (no Android org.json dependency). */
+internal fun buildSingBoxTransportRules(
+    udpTag: String,
+    quicBlockedDomains: List<String>,
+    serviceRoutes: List<Triple<String, List<String>, Int>>,
+): List<SingBoxTransportRule> = buildList {
+    for ((id, domains, _) in serviceRoutes) {
+        if (domains.isNotEmpty()) add(SingBoxTransportRule(
+            domainSuffix = domains.distinct(),
+            network = "tcp",
+            action = "route",
+            outbound = "tcp-proxy-$id",
+        ))
+    }
+    if (quicBlockedDomains.isNotEmpty()) add(SingBoxTransportRule(
+        domainSuffix = quicBlockedDomains.distinct(),
+        network = "udp",
+        port = 443,
+        action = "reject",
+    ))
+    add(SingBoxTransportRule(network = "tcp", action = "route", outbound = "tcp-proxy"))
+    add(SingBoxTransportRule(network = "udp", action = "route", outbound = udpTag))
+}
+
 object SingBoxConfig {
     /** DNS uses the WARP endpoint only when UDP is routed through WARP; direct UDP needs no explicit detour. */
     internal fun dnsDetourForUdp(udpViaWarp: Boolean): String? = if (udpViaWarp) "udp-warp" else null
@@ -139,24 +171,15 @@ object SingBoxConfig {
             udpTag = "udp-warp"
         }
         val rules = JSONArray()
-        for ((id, domains, _) in serviceRoutes) {
-            if (domains.isNotEmpty()) rules.put(obj(
-                "domain_suffix" to JSONArray(domains.distinct()),
-                "network" to "tcp",
-                "action" to "route",
-                "outbound" to "tcp-proxy-$id",
-            ))
+        for (rule in buildSingBoxTransportRules(udpTag, quicBlockedDomains, serviceRoutes)) {
+            val json = JSONObject()
+            if (rule.domainSuffix.isNotEmpty()) json.put("domain_suffix", JSONArray(rule.domainSuffix))
+            rule.network?.let { json.put("network", it) }
+            rule.port?.let { json.put("port", it) }
+            json.put("action", rule.action)
+            rule.outbound?.let { json.put("outbound", it) }
+            rules.put(json)
         }
-        if (quicBlockedDomains.isNotEmpty()) {
-            rules.put(obj(
-                "domain_suffix" to JSONArray(quicBlockedDomains.distinct()),
-                "network" to "udp",
-                "port" to 443,
-                "action" to "reject",
-            ))
-        }
-        rules.put(obj("network" to "tcp", "action" to "route", "outbound" to "tcp-proxy"))
-        rules.put(obj("network" to "udp", "action" to "route", "outbound" to udpTag))
         return obj(
             "log" to log(),
             "dns" to dns(dnsChoice, dnsDetourForUdp(udpViaWarp)),
