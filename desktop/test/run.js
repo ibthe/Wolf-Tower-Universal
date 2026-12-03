@@ -1361,8 +1361,9 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('DoH: сохранённый рабочий IP домена идёт перед новым DNS и переживает сброс временного состояния', async () => {
-    // Изолируем проверку от bad-IP/family/path состояния, оставленного предыдущими тестами.
+    // Изолируем проверку от bad-IP/family/path и host-good состояния предыдущих тестов.
     dohHealth.resetMemory();
+    dohHealth.hostGood.clear();
     const front = new DohSocks({ upstreamPort: 1, known: { 'web.whatsapp.com': ['57.144.249.32'] } });
     const ips = await candidateIps('web.whatsapp.com', async () => ({ ips: ['157.240.205.60'], ttl: 60 }));
     assert.deepStrictEqual(ips.slice(0, 2), ['57.144.249.32', '157.240.205.60']);
