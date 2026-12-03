@@ -36,6 +36,7 @@ class SingBoxConfigTest {
             listOf("googlevideo.com", "c.youtube.com"),
             emptyList(),
         )
+        assertEquals("sniff", rules.first().action)
         val quic = rules.first { it.network == "udp" && it.port == 443 }
         assertEquals("reject", quic.action)
         assertEquals(listOf("googlevideo.com", "c.youtube.com"), quic.domainSuffix)
