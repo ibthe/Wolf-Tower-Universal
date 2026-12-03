@@ -1408,6 +1408,13 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       fallback: ['main', 'direct'],
     }]);
     assert.strictEqual(eng.restarting, false);
+    eng.health.results = {
+      'youtube:media:rr3.googlevideo.com': { ok: true, statusCode: 403, ms: 120 },
+      'whatsapp:web:web.whatsapp.com': { ok: false, why: 'TCP timeout' },
+    };
+    const report = eng.describeState().join('\n');
+    assert.ok(report.includes('youtube:media:rr3.googlevideo.com: HTTP 403'), report);
+    assert.ok(report.includes('whatsapp:web:web.whatsapp.com: TCP timeout'), report);
   });
 
   console.log(results.join('\n'));
