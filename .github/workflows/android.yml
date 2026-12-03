@@ -146,10 +146,10 @@ jobs:
           test "$(find android/app/src/main/jniLibs -type f -name '*.so' | wc -l)" -eq 9
 
       - name: Run Android unit tests
-        run: gradle -p android testDebugUnitTest
+        run: bash tools/ci/gradle-retry.sh -p android testDebugUnitTest
 
       - name: Build debug APK
-        run: gradle -p android assembleDebug
+        run: bash tools/ci/gradle-retry.sh -p android assembleDebug
 
       # Страховка от возврата к «только ByeDPI»: все три движка обязаны быть внутри APK
       - name: Verify engines are packaged in the APK
@@ -165,7 +165,7 @@ jobs:
 
       - name: Build release APK (only with signing key)
         run: |
-          if [ -n "$WT_KEYSTORE_FILE" ]; then gradle -p android assembleRelease; fi
+          if [ -n "$WT_KEYSTORE_FILE" ]; then bash tools/ci/gradle-retry.sh -p android assembleRelease; fi
 
       - uses: actions/upload-artifact@v4
         with:
