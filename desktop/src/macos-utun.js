@@ -292,18 +292,19 @@ class MacUtunController {
     try { fs.writeFileSync(this.stopPath, 'stop\n', { mode: 0o600 }); } catch (_) {}
     const until = Date.now() + 15000;
     while (Date.now() < until) {
-      if (this.state() === 'STOPPED' || this.state() === 'FAILED') break;
+      const state = this.state();
+      if (state === 'STOPPED') break;
+      if (state.startsWith('FAILED') && !this.supervisorAlive()) break;
       if (!this.supervisorAlive()) break;
       await sleep(200);
     }
     this.active = false;
-    if (this.state() !== 'STOPPED' && !this.supervisorAlive()) {
+    const finalState = this.state();
+    if (finalState !== 'STOPPED' && !finalState.startsWith('FAILED')) {
       try { this.recover(); } catch (e) { this.log('Аварийное восстановление маршрутов не удалось: ' + e.message); }
-    } else if (this.state() !== 'STOPPED' && this.supervisorAlive()) {
-      try { this.recover(); } catch (e) { this.log('Принудительное восстановление маршрутов не удалось: ' + e.message); }
     }
     try { fs.unlinkSync(this.heartbeatPath); } catch (_) {}
-    if (this.state() !== 'STOPPED' && this.state() !== 'FAILED') this.log('ВНИМАНИЕ: supervisor не подтвердил восстановление маршрутов; см. ' + this.logPath);
+    if (this.state() !== 'STOPPED' && !this.state().startsWith('FAILED')) this.log('ВНИМАНИЕ: supervisor не подтвердил восстановление маршрутов; см. ' + this.logPath);
   }
 }
 
