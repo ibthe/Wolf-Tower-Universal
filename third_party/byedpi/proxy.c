@@ -30,8 +30,7 @@
     #include <netdb.h>
 #ifdef __APPLE__
     #include <net/if.h>
-    #include <netinet/in.h>
-    #include <netinet6/in6.h>
+    /* netinet/in.h declares IP_BOUND_IF and IPV6_BOUND_IF on macOS. */
 #endif
 
     #if defined(__linux__) && defined(__GLIBC__)
