@@ -136,7 +136,7 @@ class MacUtunSingBox {
     fs.chmodSync(bin, 0o755);
     try { execFileSync('xattr', ['-d', 'com.apple.quarantine', bin], { stdio: 'ignore' }); } catch (_) {}
     try { execFileSync('codesign', ['--force', '--sign', '-', bin], { stdio: 'ignore' }); } catch (_) {}
-    this.port = await freePort();
+    this.port = this.config.inbounds[0].listen_port || await freePort();
     this.config.inbounds[0].listen_port = this.port;
     this.configPath = path.join(os.tmpdir(), 'wolf-tower-utun-singbox-' + process.pid + '-' + Date.now() + '.json');
     fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), { mode: 0o600 });
