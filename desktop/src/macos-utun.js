@@ -1,0 +1,277 @@
+const { spawn, execFileSync } = require('child_process');
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function physicalInterface() {
+  const out = execFileSync('route', ['-n', 'get', '-inet', 'default'], { encoding: 'utf8', timeout: 5000 });
+  const match = out.match(/^\s*interface:\s*(\S+)/m);
+  if (!match || !/^[a-z0-9_.-]+$/i.test(match[1])) {
+    throw new Error('Не удалось определить физический интерфейс текущего маршрута IPv4');
+  }
+  if (match[1].startsWith('utun')) throw new Error('Текущий default route уже указывает на utun; сначала восстановите прежний маршрут');
+  return match[1];
+}
+
+function buildMacUtunSingBoxConfig({ inboundPort, physicalIf, fallbackTag, routes }) {
+  if (!Number.isInteger(inboundPort) || inboundPort < 1 || inboundPort > 65535) throw new Error('Некорректный SOCKS-порт sing-box');
+  if (!/^[a-z0-9_.-]+$/i.test(physicalIf)) throw new Error('Некорректное имя физического интерфейса');
+  const tags = new Set(['udp-direct']);
+  const outbounds = [];
+  const rules = [{ action: 'sniff' }];
+  for (const route of routes) {
+    if (!route || !/^[a-z0-9_.-]+$/.test(route.id) || !Number.isInteger(route.port)) throw new Error('Некорректный ByeDPI route');
+    const tag = 'byedpi-' + route.id;
+    if (tags.has(tag)) throw new Error('Повторяющийся outbound: ' + tag);
+    tags.add(tag);
+    outbounds.push({ type: 'socks', tag, server: '127.0.0.1', server_port: route.port, version: '5' });
+    if (route.domains && route.domains.length) {
+      const domains = [...new Set(route.domains.map((x) => String(x).toLowerCase()))];
+      if (domains.some((x) => !/^[a-z0-9.-]+$/.test(x))) throw new Error('Некорректный домен маршрута ' + route.id);
+      rules.push({ domain_suffix: domains, network: 'tcp', outbound: tag });
+    }
+  }
+  if (routes.some((x) => (x.domains || []).some((d) => d === 'googlevideo.com' || d === 'c.youtube.com'))) {
+    rules.push({
+      domain_suffix: ['googlevideo.com', 'c.youtube.com'],
+      network: 'udp',
+      port: 443,
+      action: 'reject',
+    });
+  }
+  outbounds.push(
+    { type: 'socks', tag: fallbackTag, server: '127.0.0.1', server_port: routes.find((x) => x.id === fallbackTag)?.port || inboundPort, version: '5' },
+    { type: 'direct', tag: 'udp-direct', bind_interface: physicalIf },
+  );
+  rules.push({ network: 'tcp', outbound: fallbackTag });
+  rules.push({ network: 'udp', outbound: 'udp-direct' });
+  return {
+    log: { level: 'info', timestamp: true },
+    inbounds: [{ type: 'mixed', tag: 'wolf-tun-in', listen: '127.0.0.1', listen_port: inboundPort }],
+    outbounds,
+    route: { rules, final: 'udp-direct' },
+  };
+}
+
+function buildHevConfig({ socksPort, interfaceName = 'utun0' }) {
+  if (!Number.isInteger(socksPort) || socksPort < 1 || socksPort > 65535) throw new Error('Некорректный SOCKS-порт Hev');
+  if (!/^utun\d+$/.test(interfaceName)) throw new Error('Некорректное имя utun');
+  return [
+    'tunnel:',
+    '  name: ' + interfaceName,
+    '  mtu: 1500',
+    '  ipv4: 198.18.0.1',
+    "  ipv6: 'fc00::1'",
+    "  icmp: 'off'",
+    'socks5:',
+    '  address: 127.0.0.1',
+    '  port: ' + socksPort,
+    "  udp: 'udp'",
+    'mapdns:',
+    '  address: 198.18.0.2',
+    '  port: 53',
+    '  network: 100.64.0.0',
+    '  netmask: 255.192.0.0',
+    '  cache-size: 10000',
+    'misc:',
+    '  connect-timeout: 10000',
+    '  tcp-read-write-timeout: 300000',
+    '  udp-read-write-timeout: 60000',
+    "  log-level: 'info'",
+    '  limit-nofile: 65535',
+    '',
+  ].join('\n');
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function canConnect(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    const done = (ok) => { socket.destroy(); resolve(ok); };
+    socket.setTimeout(200, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
+function shellQuote(value) {
+  return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
+function appleQuote(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+class MacUtunSingBox {
+  constructor({ resourcesDir, config, log = () => {} }) {
+    this.resourcesDir = resourcesDir;
+    this.config = config;
+    this.log = log;
+    this.proc = null;
+    this.exited = true;
+    this.configPath = '';
+    this.port = 0;
+  }
+
+  async start() {
+    const bin = path.join(this.resourcesDir, 'bin', 'darwin', 'sing-box');
+    if (!fs.existsSync(bin)) throw new Error('В сборке отсутствует sing-box: ' + bin);
+    fs.chmodSync(bin, 0o755);
+    try { execFileSync('xattr', ['-d', 'com.apple.quarantine', bin], { stdio: 'ignore' }); } catch (_) {}
+    try { execFileSync('codesign', ['--force', '--sign', '-', bin], { stdio: 'ignore' }); } catch (_) {}
+    this.port = await freePort();
+    this.config.inbounds[0].listen_port = this.port;
+    this.configPath = path.join(os.tmpdir(), 'wolf-tower-utun-singbox-' + process.pid + '-' + Date.now() + '.json');
+    fs.writeFileSync(this.configPath, JSON.stringify(this.config, null, 2), { mode: 0o600 });
+    try {
+      execFileSync(bin, ['check', '-c', this.configPath], { timeout: 15000, stdio: 'pipe' });
+    } catch (e) {
+      const detail = String(e.stderr || e.stdout || e.message).trim();
+      this.cleanup();
+      throw new Error('sing-box отклонил utun-конфигурацию: ' + detail);
+    }
+    this.proc = spawn(bin, ['run', '-c', this.configPath], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    this.exited = false;
+    this.proc.stdout.on('data', (d) => String(d).split(/\r?\n/).filter(Boolean).forEach((x) => this.log('sing-box: ' + x)));
+    this.proc.stderr.on('data', (d) => String(d).split(/\r?\n/).filter(Boolean).forEach((x) => this.log('sing-box: ' + x)));
+    this.proc.once('error', (e) => { this.exited = true; this.log('sing-box error: ' + e.message); });
+    this.proc.once('exit', (code, signal) => { this.exited = true; this.log('sing-box exit: ' + (signal || code)); });
+    const until = Date.now() + 6000;
+    while (Date.now() < until) {
+      if (this.exited) throw new Error('sing-box завершился до открытия SOCKS-порта');
+      if (await canConnect(this.port)) return this.port;
+      await sleep(100);
+    }
+    throw new Error('sing-box не открыл локальный SOCKS-порт за 6 секунд');
+  }
+
+  cleanup() {
+    if (this.configPath) {
+      try { fs.unlinkSync(this.configPath); } catch (_) {}
+      this.configPath = '';
+    }
+  }
+
+  async stop() {
+    const proc = this.proc;
+    this.proc = null;
+    if (proc && !this.exited) {
+      const ended = new Promise((resolve) => proc.once('exit', resolve));
+      try { proc.kill('SIGTERM'); } catch (_) {}
+      if (!(await Promise.race([ended.then(() => true), sleep(1000).then(() => false)]))) {
+        try { proc.kill('SIGKILL'); } catch (_) {}
+        await Promise.race([ended, sleep(1000)]);
+      }
+    }
+    this.exited = true;
+    this.cleanup();
+  }
+}
+
+class MacUtunController {
+  constructor({ resourcesDir, userDataPath, log = () => {} }) {
+    this.resourcesDir = resourcesDir;
+    this.userDataPath = userDataPath;
+    this.log = log;
+    this.stateDir = path.join(userDataPath, 'macos-utun');
+    this.heartbeatPath = path.join(this.stateDir, 'heartbeat');
+    this.stopPath = path.join(this.stateDir, 'stop');
+    this.statePath = path.join(this.stateDir, 'state');
+    this.pidsPath = path.join(this.stateDir, 'managed-pids');
+    this.configPath = path.join(this.stateDir, 'hev.yml');
+    this.logPath = path.join(this.stateDir, 'supervisor.log');
+    this.helperPath = path.join(resourcesDir, 'bin', 'darwin', 'macos-utun-supervisor.sh');
+    this.heartbeatTimer = null;
+    this.active = false;
+  }
+
+  state() {
+    try { return fs.readFileSync(this.statePath, 'utf8').trim(); } catch (_) { return ''; }
+  }
+
+  heartbeat() {
+    try { fs.writeFileSync(this.heartbeatPath, String(Date.now()), { mode: 0o600 }); } catch (_) {}
+  }
+
+  async start({ socksPort, pids = [] }) {
+    if (process.platform !== 'darwin') throw new Error('utun доступен только на macOS');
+    if (!fs.existsSync(this.helperPath)) throw new Error('В сборке отсутствует macOS utun supervisor');
+    const hevBin = path.join(this.resourcesDir, 'bin', 'darwin', 'hev-socks5-tunnel');
+    if (!fs.existsSync(hevBin)) throw new Error('В сборке отсутствует hev-socks5-tunnel');
+    fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 });
+    try { fs.unlinkSync(this.stopPath); } catch (_) {}
+    fs.writeFileSync(this.configPath, buildHevConfig({ socksPort }), { mode: 0o600 });
+    fs.writeFileSync(this.pidsPath, pids.filter((x) => Number.isInteger(x) && x > 1).join('\n') + '\n', { mode: 0o600 });
+    fs.writeFileSync(this.statePath, 'STARTING\n', { mode: 0o600 });
+    this.heartbeat();
+    this.heartbeatTimer = setInterval(() => this.heartbeat(), 2000);
+    const command = '/bin/bash ' + [this.helperPath, 'start', this.configPath, this.stateDir, hevBin, this.pidsPath, this.logPath].map(shellQuote).join(' ');
+    const script = 'do shell script "' + appleQuote(command) + '" with administrator privileges';
+    try {
+      execFileSync('osascript', ['-e', script], { timeout: 120000, stdio: 'pipe' });
+    } catch (e) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+      const detail = String(e.stderr || e.stdout || e.message).trim();
+      throw new Error('Не удалось запустить привилегированный utun supervisor: ' + detail);
+    }
+    const until = Date.now() + 25000;
+    while (Date.now() < until) {
+      const state = this.state();
+      if (state === 'READY') {
+        this.active = true;
+        this.log('macOS utun поднят; IPv4/IPv6 маршруты переключены, watchdog активен');
+        return true;
+      }
+      if (state.startsWith('FAILED')) {
+        await this.stop().catch(() => {});
+        let log = '';
+        try { log = fs.readFileSync(this.logPath, 'utf8').slice(-4000); } catch (_) {}
+        throw new Error('Не удалось поднять utun: ' + state + (log ? '\n' + log : ''));
+      }
+      await sleep(250);
+    }
+    await this.stop().catch(() => {});
+    throw new Error('utun supervisor не подтвердил готовность за 25 секунд');
+  }
+
+  async updatePids(pids) {
+    fs.writeFileSync(this.pidsPath, pids.filter((x) => Number.isInteger(x) && x > 1).join('\n') + '\n', { mode: 0o600 });
+  }
+
+  async stop() {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+    try { fs.writeFileSync(this.stopPath, 'stop\n', { mode: 0o600 }); } catch (_) {}
+    const until = Date.now() + 15000;
+    while (Date.now() < until) {
+      if (this.state() === 'STOPPED' || this.state() === 'FAILED') break;
+      await sleep(200);
+    }
+    this.active = false;
+    try { fs.unlinkSync(this.heartbeatPath); } catch (_) {}
+    if (this.state() !== 'STOPPED') this.log('ВНИМАНИЕ: supervisor не подтвердил восстановление маршрутов; см. ' + this.logPath);
+  }
+}
+
+module.exports = {
+  physicalInterface,
+  buildMacUtunSingBoxConfig,
+  buildHevConfig,
+  MacUtunSingBox,
+  MacUtunController,
+};
