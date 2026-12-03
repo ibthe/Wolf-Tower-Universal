@@ -29,7 +29,7 @@ function physicalInterfaceActive(name) {
 
 function physicalIPv4(name) {
   const out = execFileSync('ifconfig', [name], { encoding: 'utf8', timeout: 3000 });
-  const matches = [...out.matchAll(/\\binet\\s+(\\d+\\.\\d+\\.\\d+\\.\\d+)/g)].map((x) => x[1]);
+  const matches = [...out.matchAll(/\binet\s+(\d+\.\d+\.\d+\.\d+)/g)].map((x) => x[1]);
   const address = matches.find((x) => !x.startsWith('127.'));
   if (!address) throw new Error('На физическом интерфейсе ' + name + ' нет IPv4-адреса для привязки DoH');
   return address;
