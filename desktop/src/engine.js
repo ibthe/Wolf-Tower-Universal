@@ -402,6 +402,10 @@ class Engine extends EventEmitter {
       return false;
     }
     try {
+      // Remove our stale PAC before installing a system-wide TUN route; preserve the user's original proxy settings.
+      if (this.store.get('sysproxyInstalled', false)) {
+        await sysproxy.restore(this.store, (m) => this.log(m));
+      }
       const physicalIf = physicalInterface();
       this.log('Физический интерфейс для обхода туннеля: ' + physicalIf);
       this.byedpiEnv = { WT_BIND_INTERFACE: physicalIf };
