@@ -1005,7 +1005,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
   // ---------------------------------------------------------------- устойчивость конвейера (macOS: "через время всё пропадает")
   const { buildPacGroups } = require('../src/pac');
-  const { Health, probeVia } = require('../src/health');
+  const { Health, probeVia, parseHttpStatus } = require('../src/health');
 
   // сокет-"сервер", который отвечает на TLS-подобный запрос эхом (имитация сервера за прямым путём)
   const echoServer = async () => {
@@ -1260,6 +1260,50 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     h.lastHeal = 0;
     await h.heal();
     assert.strictEqual(restarts, 2, 'после отказа больше не перезапускает');
+  });
+
+  await test('DoH: сохранённый рабочий IP домена идёт перед новым DNS и переживает сброс временного состояния', async () => {
+    dohHealth.hostGood.clear();
+    const front = new DohSocks({ upstreamPort: 1, known: { 'web.whatsapp.com': ['57.144.249.32'] } });
+    const ips = await candidateIps('web.whatsapp.com', async () => ({ ips: ['157.240.205.60'], ttl: 60 }));
+    assert.deepStrictEqual(ips.slice(0, 2), ['57.144.249.32', '157.240.205.60']);
+    front.learnGood('web.whatsapp.com', '57.144.249.33');
+    assert.deepStrictEqual(front.exportKnown()['web.whatsapp.com'], ['57.144.249.33', '57.144.249.32']);
+    dohHealth.resetMemory();
+    assert.ok(dohHealth.hostGood.has('web.whatsapp.com'), 'сброс пути не стирает IP, подтверждённый реальным ответом');
+    front.rememberHealthy('youtube-video', 'rr5---sn-test.googlevideo.com', '74.125.3.202');
+    assert.deepStrictEqual(front.healthHosts('youtube-video'), ['rr5---sn-test.googlevideo.com']);
+    await front.stop();
+  });
+
+  await test('сторож: HTTP-ответ проверяется после TLS, 403/404 означают живой сервер', () => {
+    assert.strictEqual(parseHttpStatus('HTTP/1.1 200 OK'), 200);
+    assert.strictEqual(parseHttpStatus('HTTP/1.1 403 Forbidden'), 403);
+    assert.strictEqual(parseHttpStatus('HTTP/1.1 404 Not Found'), 404);
+    assert.strictEqual(parseHttpStatus('not an HTTP response'), 0);
+  });
+
+  await test('сторож: отказ видеомаршрута восстанавливается, даже если главная страница YouTube отвечает', async () => {
+    let resets = 0;
+    const fakeEngine = {
+      running: true,
+      restarting: false,
+      front: { resetState: () => resets++ },
+      healthTargets: () => [
+        { id: 'youtube:web', name: 'YouTube — основной', host: 'www.youtube.com', port: 1 },
+        { id: 'youtube:video', name: 'YouTube — CDN', host: 'redirector.googlevideo.com', port: 2 },
+      ],
+      describeState: () => ['test state'],
+      softRestart: async () => true,
+    };
+    const h = new Health({ engine: fakeEngine, log: () => {}, probe: async (_port, host) => ({ ok: host === 'www.youtube.com', ms: 1, why: 'HTTP timeout' }) });
+    h.running = true;
+    h.schedule = () => {};
+    h.baseline = async () => true;
+    await h.round();
+    await h.round();
+    assert.strictEqual(resets, 1, 'частичный отказ отдельного маршрута запускает восстановление');
+    h.stop();
   });
 
   console.log(results.join('\n'));
