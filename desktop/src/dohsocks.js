@@ -93,7 +93,7 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 900) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0, resolvers });
+      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0, resolvers: resolvers.map((x) => ({ server: x.server, ips: [...x.ips] })) });
     };
     for (const ep of DOH_ENDPOINTS) {
       dohQuery(ep, name, timeoutMs).then(
@@ -128,7 +128,10 @@ async function resolve4(host, doh = dohResolve) {
     let res = null;
     try {
       res = await doh(key);
-      if (Array.isArray(res.resolvers) && res.resolvers.length) dnsSources.set(key, res.resolvers);
+      if (Array.isArray(res.resolvers) && res.resolvers.length) {
+        dnsSources.set(key, res.resolvers);
+        while (dnsSources.size > 200) dnsSources.delete(dnsSources.keys().next().value);
+      }
       dohStat.ok++;
       dohStat.lastOk = Date.now();
     } catch (e) {
