@@ -1253,6 +1253,10 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.ok(a1.startsWith('ok:'), a1);
     assert.ok(dt < 1400, 'ответ пришёл от запасного пути раньше таймаута молчащего: ' + dt);
     assert.strictEqual(front.counters.hedgeWins, 1);
+    const youtubeTrace = logs.find((line) => line.includes('YouTube TLS CDN rr4---sn-test.googlevideo.com')) || '';
+    assert.ok(youtubeTrace.includes('TCP установлен, TLS молчит'), 'диагностика должна отделять TCP connect от отсутствия TLS-ответа: ' + youtubeTrace);
+    assert.ok(youtubeTrace.includes('TLS-ответ'), 'диагностика должна показывать ответивший резервный путь: ' + youtubeTrace);
+    assert.ok(youtubeTrace.includes('победитель'), 'диагностика должна фиксировать выбранный IP/путь: ' + youtubeTrace);
     // второй запрос к тому же узлу сразу идёт запомненным путём, без ожидания
     const t1 = Date.now();
     const a2 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
