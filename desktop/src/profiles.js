@@ -76,6 +76,21 @@ function forName(name) {
 }
 
 /**
+ * Одинаковый UI-пункт не означает одинаковый набор пакетов для разных протоколов.
+ * UDP-флаг -a1 относится к UDP/STUN и не должен добавляться к TLS-соединениям YouTube/Instagram.
+ * Для них сохраняем длинные TCP/TLS-цепочки; WhatsApp получает UDP-вариант для чатового профиля.
+ */
+const SERVICE_STRATEGY_MAP = {
+  youtube: { 'disorder+udp': 'chain-tlsrec', 'chain+udp': 'chain-tlsrec', 'disorder0+udp': 'chain-tlsrec', 'split+udp': 'chain-tlsrec' },
+  instagram: { 'disorder+udp': 'chain-mix2', 'chain+udp': 'chain-mix2', 'disorder0+udp': 'chain-mix2', 'split+udp': 'chain-mix2' },
+};
+
+function forService(profileId, strategy) {
+  const mapped = (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
+  return forName(mapped);
+}
+
+/**
  * Своя стратегия для каждого сервиса: группы опций ByeDPI, разделённые --auto=none.
  * Группа по доменам срабатывает по SNI; для сервисов с ip_ranges (Telegram) добавляется
  * вторая группа по IP-диапазонам. selection: [{ profile, strategy }]
@@ -84,12 +99,12 @@ function buildGroups(selection) {
   const out = [];
   const group = (flag, value, strategy) => {
     if (out.length) out.push('--auto=none');
-    out.push(flag, ':' + value, ...forName(strategy));
+    out.push(flag, ':' + value, ...forService(profile.id, strategy));
   };
   const active = selection.filter((s) => s.strategy !== 'none');
   // Один активный сервис с match_all: без фильтра по SNI, иначе соединения без SNI (чат WhatsApp) не получают обхода.
   if (active.length === 1 && active[0].profile.matchAll) {
-    out.push(...forName(active[0].strategy));
+    out.push(...forService(active[0].profile.id, active[0].strategy));
     return out;
   }
   for (const { profile, strategy } of selection) {
@@ -152,4 +167,4 @@ function enabledIds(config, store) {
   return Array.isArray(saved) ? all.filter((id) => saved.includes(id)) : all;
 }
 
-module.exports = { BASE, supported, enabledIds, LIBRARY, forName, parseRaw, buildGroups, parseConfig, loadConfig };
+module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig };
