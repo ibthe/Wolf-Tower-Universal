@@ -16,8 +16,8 @@ const DOH_ENDPOINTS = [
   { host: '8.8.8.8', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
   { host: '8.8.4.4', servername: 'dns.google', authority: 'dns.google', path: '/resolve' },
   // Independent resolver operator: useful when a provider returns a blocked/poisoned edge IP.
-  { host: '94.140.14.14', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
-  { host: '94.140.15.15', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.14.140', servername: 'unfiltered.adguard-dns.com', authority: 'unfiltered.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.14.141', servername: 'unfiltered.adguard-dns.com', authority: 'unfiltered.adguard-dns.com', path: '/resolve' },
 ];
 
 // Без keep-alive: запросы редкие, а простаивающее соединение с DoH-сервером провайдер может молча оборвать.
