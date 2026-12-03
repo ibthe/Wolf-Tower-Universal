@@ -956,6 +956,8 @@ class DohSocks {
       }
       const tried = [`${first.ip}/${firstPath.id}`];
       const attempts = [];
+      const youtubeCdn = /(^|\\.)(googlevideo\\.com|c\\.youtube\\.com)$/i.test(host);
+      const traceStarted = Date.now();
       let idx = 0;
       let live = 0;
       let done = false;
@@ -964,6 +966,23 @@ class DohSocks {
         if (done) return;
         done = true;
         clearTimeout(hedge);
+        if (youtubeCdn) {
+          const summary = attempts.map((a) => {
+            const target = `${a.spec.ip}/${a.spec.path.id}`;
+            if (a.result === 'reply') return `${target}: TLS-ответ ${a.waitMs} мс (${a.bytes} Б)`;
+            if (a.result === 'silent') return `${target}: TCP установлен, TLS молчит ${a.waitMs} мс`;
+            if (a.result === 'connect-error') return `${target}: TCP/SOCKS ошибка ${a.error}`;
+            if (a.result === 'cancelled') return `${target}: отменено после победы другого пути`;
+            return `${target}: ${a.result || 'не завершено'}`;
+          });
+          const winner = win
+            ? `победитель ${win.conn.ip}/${win.conn.path.id}`
+            : 'ни один путь не получил TLS-ответ';
+          this.noteOnce(
+            `youtube-tls:${host}:${win ? 'ok' : 'fail'}`,
+            `YouTube TLS CDN ${host}:${port} — ${winner} за ${Date.now() - traceStarted} мс; попытки: ${summary.join('; ') || 'нет'}`
+          );
+        }
         for (const a of attempts) if (!win || a.conn !== win.conn) a.conn && a.conn.up.destroy();
         resolve(win);
       };
@@ -985,7 +1004,8 @@ class DohSocks {
       };
       const run = async (spec, pre, timeoutMs) => {
         live++;
-        const a = { spec, conn: null };
+        const attemptStarted = Date.now();
+        const a = { spec, conn: null, result: 'connecting', waitMs: 0, bytes: 0, error: '' };
         attempts.push(a);
         let conn = pre;
         if (!conn) {
@@ -999,35 +1019,45 @@ class DohSocks {
               });
             });
             if (conn.rep !== 0) throw new Error('код ответа ' + conn.rep);
-          } catch (_) {
+          } catch (e) {
+            a.result = 'connect-error';
+            a.error = e && e.message ? e.message : String(e);
             if (conn && conn.up) conn.up.destroy();
             return lost();
           }
         }
+        a.connectMs = Date.now() - attemptStarted;
         conn.ip = spec.ip;
         conn.path = spec.path;
         a.conn = conn;
         if (done) {
+          a.result = 'cancelled';
           conn.up.destroy();
           live--;
           return;
         }
+        const waitStarted = Date.now();
         const reply = await waitFirstByte(conn.up, hello, timeoutMs);
+        a.waitMs = Date.now() - waitStarted;
         if (done) {
+          a.result = 'cancelled';
           conn.up.destroy();
           live--;
           return;
         }
         if (reply) {
+          a.result = 'reply';
+          a.bytes = reply.length;
           live--;
           if (spec.ip !== first.ip || spec.path.id !== firstPath.id) {
             this.counters.hedgeWins++;
             if (spec.path.id === 'direct') this.counters.directWins++;
-            this.noteOnce(host + '>', `Узел не отвечал на ${first.ip}/${firstPath.id}, ответил ${spec.ip}/${spec.path.id}: ${host}`);
+            this.noteOnce(host + '>', `Узел не отвечал на ${first.ip}/${firstPath.id} , ответил ${spec.ip}/${spec.path.id}: ${host}`);
           }
           return finish({ conn, reply, tried });
         }
-        // молчал весь свой срок
+        // TCP/SOCKS CONNECT прошёл, но TLS-ответа за отведённое время не было.
+        a.result = 'silent';
         markBad(spec.ip);
         markPathBad(spec.ip, spec.path.id);
         conn.up.destroy();
