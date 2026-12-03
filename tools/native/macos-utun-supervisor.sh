@@ -27,9 +27,8 @@ cleanup() {
     delete_route_if_ours 8000::/1 -inet6
   fi
   if [ -n "$HEV_PID" ] && kill -0 "$HEV_PID" 2>/dev/null; then
-    kill -TERM "$HEV_PID" 2>/dev/null || true
-    sleep 1
-    kill -KILL "$HEV_PID" 2>/dev/null || true
+    hev_cmd="$(ps -p "$HEV_PID" -o command= 2>/dev/null || true)"
+    case "$hev_cmd" in *hev-socks5-tunnel*) kill -TERM "$HEV_PID" 2>/dev/null || true; sleep 1; kill -KILL "$HEV_PID" 2>/dev/null || true ;; esac
   fi
   if [ -f "$PIDS" ]; then
     while IFS= read -r pid; do
@@ -37,7 +36,8 @@ cleanup() {
         ''|*[!0-9]*) continue ;;
       esac
       [ "$pid" -gt 1 ] || continue
-      kill -TERM "$pid" 2>/dev/null || true
+      cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+      case "$cmd" in *ciadpi*|*sing-box*) kill -TERM "$pid" 2>/dev/null || true ;; esac
     done < "$PIDS"
     sleep 1
     while IFS= read -r pid; do
@@ -45,7 +45,8 @@ cleanup() {
         ''|*[!0-9]*) continue ;;
       esac
       [ "$pid" -gt 1 ] || continue
-      kill -KILL "$pid" 2>/dev/null || true
+      cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+      case "$cmd" in *ciadpi*|*sing-box*) kill -KILL "$pid" 2>/dev/null || true ;; esac
     done < "$PIDS"
   fi
   rm -f "$STATE/supervisor.pid"
@@ -60,12 +61,12 @@ if [ "${1:-}" = "recover" ]; then
   if route -n get 8000::/1 2>/dev/null | grep -q "interface: $TUN_IF"; then route -n delete -inet6 8000::/1 >/dev/null 2>&1 || true; fi
   if [ -f "$STATE/hev.pid" ]; then
     hp="$(cat "$STATE/hev.pid" 2>/dev/null || true)"
-    case "$hp" in *[!0-9]*|'') ;; *) [ "$hp" -gt 1 ] && kill -TERM "$hp" 2>/dev/null || true ;; esac
+    case "$hp" in *[!0-9]*|'') ;; *) if [ "$hp" -gt 1 ]; then cmd="$(ps -p "$hp" -o command= 2>/dev/null || true)"; case "$cmd" in *hev-socks5-tunnel*) kill -TERM "$hp" 2>/dev/null || true ;; esac; fi ;; esac
   fi
   if [ -f "$PIDS" ]; then
     while IFS= read -r pid; do
       case "$pid" in ''|*[!0-9]*) continue ;; esac
-      [ "$pid" -gt 1 ] && kill -TERM "$pid" 2>/dev/null || true
+      if [ "$pid" -gt 1 ]; then cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"; case "$cmd" in *ciadpi*|*sing-box*) kill -TERM "$pid" 2>/dev/null || true ;; esac; fi
     done < "$PIDS"
   fi
   rm -f "$STATE/supervisor.pid"
