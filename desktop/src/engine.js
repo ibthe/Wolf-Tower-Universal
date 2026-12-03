@@ -489,6 +489,7 @@ class Engine extends EventEmitter {
         resourcesDir: this.resourcesDir,
         userDataPath: this.userDataPath,
         physicalIf,
+        physicalIp,
         physicalGateway: physicalGw,
         log: (m) => this.log(m),
         onFailure: (reason) => {
