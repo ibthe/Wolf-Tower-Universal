@@ -20,8 +20,8 @@ function physicalInterface() {
 
 function physicalRoute() {
   const out = execFileSync('netstat', ['-rn', '-f', 'inet'], { encoding: 'utf8', timeout: 5000 });
-  for (const line of out.split(/\\r?\\n/)) {
-    const columns = line.trim().split(/\\s+/);
+  for (const line of out.split(/\r?\n/)) {
+    const columns = line.trim().split(/\s+/);
     if (columns[0] === 'default' && columns.length >= 4 && !String(columns[3]).startsWith('utun')) {
       return { gateway: columns[1], interface: columns[3] };
     }
