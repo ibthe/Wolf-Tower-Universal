@@ -653,6 +653,24 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
   });
 
+  await test('DNS: параллельные проверки одного домена используют один DoH-запрос', async () => {
+    dohHealth.resetMemory();
+    let calls = 0;
+    const doh = async () => {
+      calls++;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { ips: ['9.9.9.9'], ttl: 60 };
+    };
+    const rs = await Promise.all([
+      resolve4('parallel-cache.example', doh),
+      resolve4('parallel-cache.example', doh),
+      resolve4('parallel-cache.example', doh),
+      resolve4('parallel-cache.example', doh),
+    ]);
+    assert.strictEqual(calls, 1);
+    assert(rs.every((x) => x[0] === '9.9.9.9'));
+  });
+
   await test('DNS-переходник: домен определяется сам и уходит в ByeDPI уже адресом', async () => {
     // поддельный "ByeDPI": принимает SOCKS5 и запоминает, какой тип адреса ему прислали
     let seenAtyp = null;
