@@ -239,3 +239,27 @@ jobs:
         with:
           name: smoke-log-${{ matrix.os }}
           path: desktop/smoke-log.txt
+
+  # Тесты с настоящим ciadpi: без WT_TEST_CIADPI они пропускаются (SKIP). Эта задача собирает ByeDPI из
+  # third_party/byedpi и проверяет движок, стратегии и TLS-маршрут на реальном процессе.
+  byedpi-real-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install cryptography
+      - name: Build ciadpi
+        run: make -C third_party/byedpi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci --ignore-scripts
+      - name: Run desktop tests with the real ciadpi
+        env:
+          WT_TEST_CIADPI: ${{ github.workspace }}/third_party/byedpi/ciadpi
+        run: npm test

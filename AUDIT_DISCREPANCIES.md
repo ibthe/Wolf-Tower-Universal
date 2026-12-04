@@ -308,3 +308,33 @@ explicit `.gitignore` exception. Do not commit real private keys.
 4. **D4 and D3** (broken test fixture, and the real-binary tests never run in CI).
 5. **A4 and A5** (platform defaults, and the licence system state).
 6. Everything else, in the order given above.
+
+---
+
+## H. Resolution status
+
+Changes made after this audit (branch `arena/9ebde98f-wolf-tower-universal`).
+
+| ID | Status | What changed |
+|---|---|---|
+| B1 | Done | `tools/i18n_build.py` now produces all 197 keys. Rebuilding is idempotent (verified). |
+| B2 | Done | Three stale generator entries removed. The "Экспериментально" key was unused in code. |
+| A1 | Done | DoH shim is created only when DoH is on. Dead `if (doh)` branch removed. DoH copy no longer says it disables UDP (ru/en). |
+| A2 | Done | WhatsApp defaults to `disorder0` via a new per-profile `default_strategy` (Android and desktop). Desktop test added. |
+| A10 | Done | Removed `dohRequiresUdpBlock`, the `blockQuicPref()` stub, and the unused `routes` list. |
+| A6 (docs) | Done | SPEC states macOS is arm64-only. The code is unchanged. |
+| A5 (docs) | Partly | Docs now describe the licence check as disabled. Code removal is still open (decision). |
+| C1–C5 | Done | README, README_UNIVERSAL, desktop/README, SPEC, ANALYSIS (annotated), and DIAGNOSTICS (status note) corrected. |
+| D1 | Done | Eight `.DS_Store` files and `desktop/smoke-log.txt` removed. `.DS_Store` added to `.gitignore`. |
+| D3 | Done | CI job `byedpi-real-tests` builds ciadpi and runs the suite with `WT_TEST_CIADPI`. Not yet run in CI. |
+| D4 | Done | The TLS engine test uses a runtime-generated certificate (openssl). No key files are committed. |
+
+**Verification:** desktop suite: 73 pass with the real ciadpi, 68 pass with the binary skipped, 0 failures. `profiles.json`, `desktop.yml`, and the JS files were parsed. Kotlin was not compiled (no JDK or Gradle in the sandbox); only brace balance was checked.
+
+**Still open, needs a decision or a reviewer:**
+- A4: default enabled services differ (Android: YouTube + Instagram; desktop: all three).
+- A5: remove the licence check code and strings, or keep it as dormant code.
+- A7: product name (`Wolf Tower` vs `Wolf Tower U`) and the hero title.
+- A8: whether Instagram should keep the generic Facebook and Meta domains.
+- B3: the Chechen (`ce`) value of the DoH key is still the Russian sentence. It needs a native reviewer.
+- Device checks: the DoH/UDP behaviour and the WhatsApp `disorder0` default have not been tested on a phone.

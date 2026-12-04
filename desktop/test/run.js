@@ -9,7 +9,7 @@ const path = require('path');
 const vm = require('vm');
 const { execFileSync } = require('child_process');
 
-const { buildGroups, loadConfig, forName, forService, parseRaw, enabledIds, supported, BASE } = require('../src/profiles');
+const { buildGroups, loadConfig, forName, forService, parseRaw, enabledIds, supported, BASE, defaultStrategyFor } = require('../src/profiles');
 const { buildPac, PacServer } = require('../src/pac');
 const { Store } = require('../src/store');
 const { License } = require('../src/license');
@@ -45,6 +45,14 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(forName('fake+oob'), ['-f-1', '-t', '8', '-o1+s']);
     assert.deepStrictEqual(forName('none'), []);
     assert.deepStrictEqual(BASE, ['-X']);
+  });
+
+  await test('WhatsApp по умолчанию: абсолютные смещения (без +s), остальные сервисы по общей стратегии', () => {
+    const wa = defaultStrategyFor(config, 'whatsapp');
+    assert.strictEqual(wa, 'disorder0');
+    assert(!forName(wa).some((t) => t.includes('+s')), 'на Noise-трафике смещения +s отменяются');
+    assert.strictEqual(defaultStrategyFor(config, 'youtube'), config.defaultStrategy);
+    assert.strictEqual(defaultStrategyFor(config, 'instagram'), config.defaultStrategy);
   });
 
   await test('профили: оба сервиса по SNI, QUIC блокируется, у YouTube порог скорости пробы', () => {
@@ -602,9 +610,10 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       await engine.stop();
     });
     await test('движок: сквозной TLS через порт сервиса и реальный ByeDPI; перезапуск на тех же портах; упавший ByeDPI поднимается сам', async () => {
+      if (!tls) { results.push('SKIP сквозной TLS (нет openssl для самоподписанного сертификата)'); return; }
       const tlsLib = require('tls');
       const srv = tlsLib.createServer(
-        { key: fs.readFileSync(path.join(__dirname, 'fixtures', 'key.pem')), cert: fs.readFileSync(path.join(__dirname, 'fixtures', 'cert.pem')) },
+        { key: tls.key, cert: tls.cert },
         (c) => {
           c.on('error', () => {});
           c.on('data', () => c.end('HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok'));

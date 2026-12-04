@@ -1,12 +1,12 @@
 # Wolf Tower Universal
 
-Объединённая сборка исходников Wolf Tower: YouTube, Instagram и WhatsApp (включая WhatsApp Business), с Telegram из исходной универсальной архитектуры, если он уже описан в коде/профилях.
+Объединённая сборка исходников Wolf Tower: YouTube, Instagram и WhatsApp (включая WhatsApp Business), Telegram в сборку не входит: профиля и правил для него нет.
 
 ## Состав
 - Базовая версия: Wolf-Tower-YI (более новые проверки скорости пробы, IPv4-only для ByeDPI, выбор сервисов и локализация).
 - Добавлен профиль WhatsApp из Wolf-Tower-WApp.
 - В `profiles/profiles.json` объединены профили и каталоги стратегий.
-- Сохранены исходники обеих версий и desktop/Android исходники.
+- Исходники desktop и Android находятся в этом репозитории. Отдельных копий версий YI и WApp здесь нет (аудит, C4).
 
 ## Сборка Android
 ```bash

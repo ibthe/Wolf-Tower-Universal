@@ -88,12 +88,12 @@ class MainActivity : ComponentActivity() {
         val ctx = this
         val profiles = config.profiles
         val powerManager = remember { ctx.getSystemService(PowerManager::class.java) }
-        fun loadStrategies() = profiles.associate { it.id to Settings.strategyFor(ctx, it.id, config.defaultStrategy) }
+        fun loadStrategies() = profiles.associate { it.id to Settings.strategyFor(ctx, it.id, config.defaultFor(it)) }
         var enabled by remember { mutableStateOf(Settings.enabledIds(ctx)) }
         var strategies by remember { mutableStateOf(loadStrategies()) }
         // Сервис, для которого в «Дополнительно» выбирается стратегия вручную
         var advId by remember { mutableStateOf(profiles.first().id) }
-        val strategy = strategies[advId] ?: config.defaultStrategy
+        val strategy = strategies[advId] ?: profiles.first { it.id == advId }.let { config.defaultFor(it) }
         var rawInput by remember {
             mutableStateOf(if (strategy.startsWith(StrategyArgs.RAW_PREFIX)) strategy.removePrefix(StrategyArgs.RAW_PREFIX) else "")
         }
@@ -246,7 +246,7 @@ class MainActivity : ComponentActivity() {
                             ServiceRow(
                                 id = p.id,
                                 name = p.name,
-                                subtitle = tr("Стратегия: ") + strategyLabel(strategies[p.id] ?: config.defaultStrategy) + score,
+                                subtitle = tr("Стратегия: ") + strategyLabel(strategies[p.id] ?: config.defaultFor(p)) + score,
                                 checked = p.id in enabled,
                                 enabled = !running,
                                 onChange = { on ->
@@ -506,7 +506,7 @@ class MainActivity : ComponentActivity() {
                                             enabled = true,
                                             onClick = {
                                                 advId = p.id
-                                                val cur = strategies[p.id] ?: config.defaultStrategy
+                                                val cur = strategies[p.id] ?: config.defaultFor(p)
                                                 rawInput = if (cur.startsWith(StrategyArgs.RAW_PREFIX)) cur.removePrefix(StrategyArgs.RAW_PREFIX) else ""
                                                 rawError = null
                                             },
@@ -572,7 +572,7 @@ class MainActivity : ComponentActivity() {
                             WtCard {
                                 WtSwitchRow(
                                     title = tr("Защищённый DNS (DoH)"),
-                                    subtitle = tr("Рекомендуется. Адреса сайтов определяются через защищённый DNS, а если адрес закрыт оператором, пробуется другой. Помогает, когда лента открывается, а комментарии и статусы нет. Отключает UDP: звонки не работают, видео YouTube и ленты идут по TCP и не страдают."),
+                                    subtitle = tr("Рекомендуется. Адреса сайтов определяются через защищённый DNS, а если адрес закрыт оператором, пробуется другой. Помогает, когда лента открывается, а комментарии и статусы нет."),
                                     checked = dohOn,
                                     enabled = !running,
                                     onChange = {

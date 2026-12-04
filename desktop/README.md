@@ -13,12 +13,12 @@
 
     cd desktop
     npm ci
-    npm test                      # проверки логики
+    npm test                      # проверки логики (нужен python3 с пакетом cryptography: pip install cryptography)
+    WT_TEST_CIADPI=/путь/ciadpi npm test   # то же + сквозной тест с настоящим ByeDPI (в CI: задача byedpi-real-tests)
     npm start                     # окно (нужен собранный ciadpi в resources/bin/<ОС>/)
 
 ## Что покрывает
-Браузеры и программы, которые используют системный прокси. Telegram Desktop прокси не берёт из системы:
-в программе есть кнопка "Добавить в Telegram" (SOCKS5 127.0.0.1:18080). Универсальные приложения Microsoft Store
+Браузеры и программы, которые используют системный прокси. Telegram Desktop в эту сборку не входит: прокси из системы он не берёт, кнопки «Добавить в Telegram» в программе нет (аудит, C5). Универсальные приложения Microsoft Store
 не видят локальный прокси, для WhatsApp используйте браузер.
 
 ## macOS

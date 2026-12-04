@@ -121,7 +121,8 @@
         "static.whatsapp.net"
       ],
       "block_quic": false,
-      "match_all": true
+      "match_all": true,
+      "default_strategy": "disorder0"
     }
   ],
   "default_strategy": "split+disorder"

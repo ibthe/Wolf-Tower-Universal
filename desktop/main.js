@@ -2,7 +2,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, clipboard, shell, 
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./src/store');
-const { loadConfig, forName, buildGroups, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
+const { loadConfig, forName, buildGroups, parseRaw, supported, enabledIds: enabledOf, BASE, defaultStrategyFor } = require('./src/profiles');
 const { Engine, ByeDpi, freePort } = require('./src/engine');
 const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engines');
 const i18n = require('./src/i18n');
@@ -38,7 +38,7 @@ let probe = { running: false, done: false, progress: '', report: '', scores: {} 
 const logs = [];
 
 const enabledIds = () => enabledOf(config, store);
-const strategyFor = (id) => store.get('strategy_' + id, config.defaultStrategy);
+const strategyFor = (id) => store.get('strategy_' + id, defaultStrategyFor(config, id));
 
 function appendLog(msg) {
   const t = new Date().toTimeString().slice(0, 8);

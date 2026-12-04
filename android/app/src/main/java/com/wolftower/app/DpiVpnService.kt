@@ -154,13 +154,13 @@ class DpiVpnService : VpnService() {
         appendLog("Способ обхода: ${Engines.label(engine)}")
 
         // Для ByeDPI/tpws sing-box становится единым UDP-aware входом: TCP уходит в локальный TCP-прокси,
-        // UDP — в отдельный direct/WARP outbound. Для ByeDPI основной TCP-маршрут проходит через DoH SOCKS shim.
+        // UDP — в отдельный direct/WARP outbound. Для ByeDPI основной TCP-маршрут проходит через DoH SOCKS shim,
+        // если DoH включён в настройках.
         val tcpOnlyEngine = engine == Engines.BYEDPI || engine == Engines.TPWS
-        val doh = Settings.dohEnabled(this) && !Engines.isSingBox(engine) && !tcpOnlyEngine
         sessionOverrides.clear()
         socksPort = Ports.free()
         diagnosticSocksPort = socksPort
-        byePort = if (tcpOnlyEngine || doh) Ports.free() else socksPort
+        byePort = if (tcpOnlyEngine) Ports.free() else socksPort
 
         if (engine == Engines.BYEDPI) {
             val proc = ByeDpiProcess(this)
@@ -202,7 +202,7 @@ class DpiVpnService : VpnService() {
             // Только основной TCP outbound ByeDPI идёт через DoH shim. Выделенные маршруты
             // сервисов без SNI (в частности WhatsApp) остаются отдельными SOCKS outbounds.
             var tcpProxyPort = byePort
-            if (engine == Engines.BYEDPI) {
+            if (engine == Engines.BYEDPI && Settings.dohEnabled(this)) {
                 val mainShim = DohSocksShim(
                     Ports.free(), byePort, ::appendLog,
                     allowSystemDnsFallback = false,
@@ -222,32 +222,6 @@ class DpiVpnService : VpnService() {
             }
             transportRouter = router
             appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box")
-        }
-
-        val routes = ArrayList<ShimRoute>()
-        if (doh) {
-            // Сервис match_all (чат WhatsApp идёт по Noise без SNI) среди нескольких сервисов не ловится фильтром
-            // --hosts, поэтому для него поднимается свой ByeDPI без фильтра, а переходник направляет в него
-            // домены сервиса по имени.
-            extraPorts.clear()
-            for ((p, st) in dedicatedSelection()) {
-                val port = Ports.free()
-                val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
-                    fail(tr("ByeDPI не запустился"))
-                    return
-                }
-                synchronized(lock) { extraProcs[p.id] = ep }
-                extraPorts[p.id] = port
-                routes.add(ShimRoute(p.name, p.domains.map { it.lowercase() }, port))
-            }
-            val s = DohSocksShim(socksPort, byePort, ::appendLog, routes)
-            if (!s.start()) {
-                fail(tr("DoH-прокси не запустился"))
-                return
-            }
-            shim = s
-            appendLog("DoH включён: UDP и QUIC отключены, адреса определяются через DoH")
         }
 
         val config = ProfilesRepository.load(this)
@@ -294,7 +268,7 @@ class DpiVpnService : VpnService() {
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
         if (chosen.isEmpty()) return null
         val selection = chosen.map {
-            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultStrategy))
+            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultFor(it)))
         }
         appendLog("Стратегии: " + selection.joinToString { "${it.first.name}=${it.second}" })
 
@@ -310,9 +284,7 @@ class DpiVpnService : VpnService() {
     private fun noUdpArgs(): List<String> {
         val config = ProfilesRepository.load(this)
         val chosen = config.profiles.filter { it.id in Settings.enabledIds(this) }
-        // DoH now lives inside sing-box; the old TCP-only SOCKS shim is not in the Android routed path.
-        val dohRequiresUdpBlock = false
-        val blockQuic = dohRequiresUdpBlock || (Settings.blockQuicPref(this) ?: chosen.all { it.blockQuic })
+        val blockQuic = chosen.all { it.blockQuic }
         return if (blockQuic) listOf("-U") else emptyList()
     }
 
@@ -329,7 +301,7 @@ class DpiVpnService : VpnService() {
     private fun currentSelection(): List<Pair<Profile, String>> {
         val config = ProfilesRepository.load(this)
         return config.profiles.filter { it.id in Settings.enabledIds(this) }.map {
-            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultStrategy))
+            it to (sessionOverrides[it.id] ?: Settings.strategyFor(this, it.id, config.defaultFor(it)))
         }
     }
 
@@ -457,7 +429,7 @@ class DpiVpnService : VpnService() {
     }
 
     private fun healProfile(config: ProfilesConfig, p: Profile) {
-        val current = sessionOverrides[p.id] ?: Settings.strategyFor(this, p.id, config.defaultStrategy)
+        val current = sessionOverrides[p.id] ?: Settings.strategyFor(this, p.id, config.defaultFor(p))
         val candidates = ((if (p.matchAll) emptyList() else listOf("none")) + config.strategies).filter { it != current }
         appendLog("Проблема с ${p.name}, подбираю другую стратегию…")
         val stats = AutoProbe.scoreDetailed(this, listOf(p), candidates, { Thread.currentThread().isInterrupted }) { }
