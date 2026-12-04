@@ -18,9 +18,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Отдельные маршруты сохраняют проверенные транспортные цепочки:
  * - YouTube video CDN: TLS-record + длинное SNI-разбиение;
- * - WhatsApp Web/media: OOB + длинное SNI-разбиение;
- * - WhatsApp chat: отдельная стратегия пользователя (Noise без SNI).
- * Не переносим стратегию чата на Web/CDN: это разные протоколы и точки отказа.
+ * - WhatsApp chat, Web и media: абсолютное TCP-смещение, работающее и без SNI;
+ *   UDP отдельно обслуживается транспортным маршрутизатором.
  */
 function buildRouteSpecs(selection) {
   const active = selection.filter((s) => s.strategy !== 'none');
@@ -44,13 +43,13 @@ function buildRouteSpecs(selection) {
     routes.push({
       name: 'WhatsApp Web (selected strategy)',
       domains: ['whatsapp.com', 'wa.me'],
-      strategy: whatsapp.strategy,
+      strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
       maxAttempts: 8,
     });
     routes.push({
       name: 'WhatsApp media/CDN (selected strategy)',
       domains: ['whatsapp.net'],
-      strategy: whatsapp.strategy,
+      strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
       maxAttempts: 8,
     });
   }
