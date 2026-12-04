@@ -37,6 +37,21 @@ class ServiceRoutePolicyTest {
         assertEquals(StrategyArgs.forName("chain") + "-a1", StrategyArgs.forServiceWithUdp("whatsapp", "chain"))
     }
 
+    @Test fun dedicatedWorkerArgsAreIdenticalForStartupAndRecoveryAndRespectUdpPolicy() {
+        assertEquals(
+            StrategyArgs.BASE + StrategyArgs.forName("chain") + "-a1",
+            StrategyArgs.dedicatedProcessArgs("whatsapp", "split+disorder"),
+        )
+        assertEquals(
+            StrategyArgs.BASE + listOf("-U") + StrategyArgs.forName("chain"),
+            StrategyArgs.dedicatedProcessArgs("whatsapp", "split+disorder", listOf("-U")),
+        )
+        assertEquals(
+            StrategyArgs.BASE + StrategyArgs.forService("youtube", "chain-tlsrec"),
+            StrategyArgs.dedicatedProcessArgs("youtube", "chain-tlsrec"),
+        )
+    }
+
     @Test fun whatsappTlsOnlySelectionsUseAbsoluteOffsetsForNoiseWithoutSni() {
         assertEquals(listOf("-d1"), StrategyArgs.forService("whatsapp", "disorder+udp"))
         assertEquals(listOf("-s1"), StrategyArgs.forService("whatsapp", "split+udp"))
