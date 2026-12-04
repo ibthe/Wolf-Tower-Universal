@@ -26,14 +26,15 @@ class ServiceRoutePolicyTest {
         assertEquals(StrategyArgs.forName("chain"), args)
     }
 
-    @Test fun singleWhatsappKeepsTheExistingWappSingleRouteModel() {
+    @Test fun singleWhatsappKeepsNoSniMainFallbackAndAddsDedicatedUdpWorker() {
         val whatsapp = profile("whatsapp", matchAll = true) to "chain"
         val plan = ServiceRoutePolicy.plan(listOf(whatsapp))
 
         assertFalse(plan.whatsappNoSniFallback)
         assertEquals(listOf(whatsapp), plan.mainSelection)
-        assertTrue(plan.dedicatedSelection.isEmpty())
+        assertEquals(listOf(whatsapp), plan.dedicatedSelection)
         assertFalse(StrategyArgs.buildGroups(plan.mainSelection).contains("--hosts"))
+        assertEquals(StrategyArgs.forName("chain") + "-a1", StrategyArgs.forServiceWithUdp("whatsapp", "chain"))
     }
 
     @Test fun whatsappTlsOnlySelectionsUseAbsoluteOffsetsForNoiseWithoutSni() {
@@ -41,6 +42,8 @@ class ServiceRoutePolicyTest {
         assertEquals(listOf("-s1"), StrategyArgs.forService("whatsapp", "split+udp"))
         assertEquals(StrategyArgs.forName("chain"), StrategyArgs.forService("whatsapp", "split+disorder"))
         assertEquals(StrategyArgs.forName("chain"), StrategyArgs.forService("whatsapp", "chain+udp"))
+        assertEquals(StrategyArgs.forName("chain") + "-a1", StrategyArgs.forServiceWithUdp("whatsapp", "split+disorder"))
+        assertEquals(listOf("-d1", "-a1"), StrategyArgs.forServiceWithUdp("whatsapp", "disorder+udp"))
         assertEquals(StrategyArgs.forName("chain-tlsrec"), StrategyArgs.forService("youtube", "chain-tlsrec"))
         assertEquals(StrategyArgs.forName("chain-mix2"), StrategyArgs.forService("instagram", "chain-mix2"))
     }
