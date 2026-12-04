@@ -71,7 +71,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
         whatsappQueries++;
         return { ips: [whatsappQueries === 1 ? '157.240.205.60' : '157.240.205.61'], ttl: 600 };
       }
-      if (host === 'www.facebook.com' || host === 'graph.facebook.com' || host === 'static.xx.fbcdn.net' || host === 'connect.facebook.net') {
+      if (host === 'graph.facebook.com') return { ips: ['157.240.205.82'], ttl: 600 };
+      if (host === 'www.facebook.com' || host === 'static.xx.fbcdn.net' || host === 'connect.facebook.net') {
         return { ips: ['157.240.205.66'], ttl: 600 };
       }
       if (host === 'www.instagram.com') return { ips: ['157.240.205.79'], ttl: 600 };
