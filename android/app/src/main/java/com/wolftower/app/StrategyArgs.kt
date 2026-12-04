@@ -153,6 +153,20 @@ object StrategyArgs {
         return args + "-a1"
     }
 
+    /** Build identical arguments for initial start and recovery restart of a dedicated worker. */
+    fun dedicatedProcessArgs(
+        profileId: String,
+        name: String,
+        transportArgs: List<String> = emptyList(),
+    ): List<String> {
+        val strategyArgs = if (profileId == "whatsapp" && "-U" !in transportArgs) {
+            forServiceWithUdp(profileId, name)
+        } else {
+            forService(profileId, name)
+        }
+        return BASE + transportArgs + strategyArgs
+    }
+
     /**
      * Своя стратегия для каждого сервиса: группы опций ByeDPI, разделённые --auto=none.
      * Группа по доменам срабатывает по SNI. Для сервисов с ip_ranges (Telegram подключается по IP
