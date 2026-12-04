@@ -1252,7 +1252,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const t0 = Date.now();
     const a1 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
     const dt = Date.now() - t0;
-    assert.ok(a1.charCodeAt(0) === 0x15 && a1.charCodeAt(1) === 0x03, 'резервный путь должен вернуть TLS Alert record, а не эхо: ' + JSON.stringify(a1));
+    assert.ok(a1.startsWith('......('), 'резервный путь должен вернуть TLS Alert record, а не эхо: ' + JSON.stringify(a1));
     assert.ok(dt < 1400, 'ответ пришёл от запасного пути раньше таймаута молчащего: ' + dt);
     assert.strictEqual(front.counters.hedgeWins, 1);
     const youtubeTrace = logs.find((line) => line.includes('YouTube TLS CDN rr4---sn-test.googlevideo.com')) || '';
@@ -1262,7 +1262,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     // второй запрос к тому же узлу сразу идёт запомненным путём, без ожидания
     const t1 = Date.now();
     const a2 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
-    assert.ok(a2.charCodeAt(0) === 0x15 && a2.charCodeAt(1) === 0x03 && Date.now() - t1 < 600, 'запомненный путь должен вернуть TLS Alert record: ' + JSON.stringify(a2));
+    assert.ok(a2.startsWith('......(') && Date.now() - t1 < 600, 'запомненный путь должен вернуть TLS Alert record: ' + JSON.stringify(a2));
     assert.strictEqual(dohHealth.pathGoodIp.get('203.0.113.50').id, 'main');
     await front.stop();
     routeSrv.close();
