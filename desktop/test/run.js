@@ -820,6 +820,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
   });
 
+  await test('DoH: additional AdGuard resolvers are isolated to WhatsApp retries', () => {
+    const common = dohHealth.DOH_ENDPOINTS;
+    const whatsapp = dohHealth.WHATSAPP_DOH_ENDPOINTS;
+    assert.strictEqual(common.length, 4, 'Cloudflare/Google pool used by other services remains unchanged');
+    assert.strictEqual(whatsapp.length, 2);
+    assert.deepStrictEqual(whatsapp.map((x) => x.host), ['94.140.14.14', '94.140.15.15']);
+    assert(whatsapp.every((x) => x.servername === 'dns.adguard-dns.com'));
+    assert(whatsapp.every((x) => x.authority === 'dns.adguard-dns.com' && x.path === '/resolve'));
+  });
+
   await test('DNS: параллельные проверки одного домена используют один DoH-запрос', async () => {
     dohHealth.resetMemory();
     let calls = 0;
@@ -922,6 +932,48 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       c.on('error', reject);
       setTimeout(() => reject(new Error('таймаут теста')), 6000);
     });
+
+  await test('DNS-переходник: WhatsApp Web использует расширенный DoH-пул при повторе и перебирает только IP своего hostname', async () => {
+    dohHealth.resetMemory();
+    const seen = [];
+    const firstIp = '203.0.113.92';
+    const secondIp = '203.0.113.93';
+    let primaryQueries = 0;
+    let expandedQueries = 0;
+    const fake = await fakeSocksUpstream([], seen, [firstIp]);
+    const front = new DohSocks({
+      directFallback: false,
+      upstreamPort: fake.address().port,
+      staggerMs: 50,
+      connectTimeoutMs: 500,
+      firstByteMs: 500,
+      doh: async (name) => {
+        assert.strictEqual(name, 'web.whatsapp.com');
+        primaryQueries++;
+        return { ips: [firstIp], ttl: 60 };
+      },
+      dohWhatsApp: async (name) => {
+        assert.strictEqual(name, 'web.whatsapp.com');
+        expandedQueries++;
+        return { ips: [secondIp], ttl: 60 };
+      },
+      routes: [{
+        name: 'WhatsApp Web (selected strategy)',
+        domains: ['whatsapp.com'],
+        port: fake.address().port,
+        fallback: ['direct'],
+      }],
+    });
+    await front.start();
+    const answer = await viaFront(front, 'web.whatsapp.com');
+    await front.stop();
+    fake.close();
+    assert.strictEqual(answer, 'ok:hi');
+    assert.deepStrictEqual(seen, [firstIp, secondIp], 'the first IP must be followed by the expanded-pool IP');
+    assert.strictEqual(primaryQueries, 1);
+    assert.strictEqual(expandedQueries, 1);
+    dohHealth.resetMemory();
+  });
 
   await test('DNS-переходник: SOCKS code 4 на первом WhatsApp IP не блокирует перебор следующего IP', async () => {
     dohHealth.resetMemory();
