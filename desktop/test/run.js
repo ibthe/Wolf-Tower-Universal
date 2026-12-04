@@ -361,6 +361,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(waStart >= 0);
     assert.deepStrictEqual(args.slice(waStart + 1), forName('disorder0'));
     assert.deepStrictEqual(forService('whatsapp', config.defaultStrategy), forName('chain'), 'default TLS-only strategy must become no-SNI-capable for WhatsApp');
+    assert.deepStrictEqual(buildGroups([{ profile: wa, strategy: config.defaultStrategy }]), forName('chain'), 'single-app WhatsApp must use the no-SNI chain without a host filter');
     assert.strictEqual(config.defaultStrategy, 'split+disorder');
   });
 
