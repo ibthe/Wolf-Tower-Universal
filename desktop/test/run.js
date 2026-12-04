@@ -16,6 +16,7 @@ const { License } = require('../src/license');
 const { probeHost, measureHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
+const sysproxy = require('../src/sysproxy');
 const autoprobeMod = require('../src/autoprobe');
 const { buildMacUtunSingBoxConfig, buildHevConfig } = require('../src/macos-utun');
 const { DohSocks, parseDohAnswer, resolve4, resolve6, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
@@ -1612,6 +1613,55 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const report = eng.describeState().join('\n');
     assert.ok(report.includes('youtube:media:rr3.googlevideo.com: HTTP 403'), report);
     assert.ok(report.includes('whatsapp:web:web.whatsapp.com: TCP timeout'), report);
+  });
+
+  await test('движок: softRestart переустанавливает системный PAC URL, если новые SOCKS-порты отличаются', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart-pac'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    const originalCheck = sysproxy.check;
+    const originalInstall = sysproxy.install;
+    let installedUrl = '';
+    try {
+      await eng.pac.start();
+      eng.pac.updateGroups([{ domains: ['youtube.com'], port: 41001 }]);
+      const previousUrl = eng.pac.url;
+
+      sysproxy.check = async (url) => ({ ok: installedUrl === url, detail: installedUrl || 'устаревший PAC' });
+      sysproxy.install = async (url, _store, log) => {
+        installedUrl = url;
+        log('PAC URL обновлён тестом');
+      };
+
+      eng.running = true;
+      eng.spec = {
+        sel: [{ profile: { id: 'youtube', domains: ['youtube.com'] }, strategy: 'chain' }],
+        port: 18080,
+        extras: [],
+      };
+      eng.front = {
+        ports: { youtube: 41001 },
+        port: 41001,
+        servers: new Map([['youtube', { listening: false }]]),
+      };
+      eng.bye = { stop: async () => {} };
+      eng.extra = [];
+      eng.stopFront = async () => { eng.front = null; };
+      eng.stopExtras = async () => { eng.extra = []; };
+      eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+      eng.launchFront = async () => {
+        const front = { ports: { youtube: 42001 }, port: 42001 };
+        eng.front = front;
+        return front;
+      };
+
+      assert.strictEqual(await eng.softRestart('SOCKS port changed'), true);
+      assert.notStrictEqual(eng.pac.url, previousUrl, 'новая таблица маршрутов должна получить новый URL');
+      assert.strictEqual(installedUrl, eng.pac.url, 'в системную настройку записан именно новый PAC URL');
+    } finally {
+      sysproxy.check = originalCheck;
+      sysproxy.install = originalInstall;
+      await eng.pac.stop();
+    }
   });
 
   console.log(results.join('\n'));
