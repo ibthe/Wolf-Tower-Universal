@@ -966,6 +966,14 @@ class DohSocks {
         if (done) return;
         done = true;
         clearTimeout(hedge);
+        // Mark attempts still in setup as cancelled before writing the trace.
+        // A faster fallback may win while another path is still negotiating SOCKS;
+        // that path must not be reported as silently timing out on TLS.
+        if (win) {
+          for (const a of attempts) {
+            if ((!a.conn || a.conn !== win.conn) && a.result === 'connecting') a.result = 'cancelled';
+          }
+        }
         if (youtubeCdn) {
           const summary = attempts.map((a) => {
             const target = `${a.spec.ip}/${a.spec.path.id}`;
