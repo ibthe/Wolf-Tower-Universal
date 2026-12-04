@@ -18,11 +18,14 @@ internal object ServiceRoutePolicy {
     fun plan(selection: List<Pair<Profile, String>>): Plan {
         val active = selection.filter { it.second != "none" }
         val whatsapp = active.firstOrNull { it.first.id == "whatsapp" }
-        if (whatsapp != null && active.size > 1) {
+        if (whatsapp != null) {
+            // Keep the unfiltered main process as the no-SNI/Noise fallback even when WhatsApp
+            // is the only selected service. A second, dedicated worker preserves its UDP (-a1)
+            // behavior and receives WhatsApp's known-domain TCP/UDP routes from sing-box.
             return Plan(
                 mainSelection = listOf(whatsapp),
-                dedicatedSelection = active,
-                whatsappNoSniFallback = true,
+                dedicatedSelection = if (active.size > 1) active else listOf(whatsapp),
+                whatsappNoSniFallback = active.size > 1,
             )
         }
 
