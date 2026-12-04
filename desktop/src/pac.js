@@ -55,6 +55,10 @@ class PacServer {
     this.content = buildPac([], 0);
     this.server = null;
     this.port = 0;
+    // macOS/Windows may keep the PAC URL cached across protection restarts even when
+    // the SOCKS listeners behind it have been recreated on different ephemeral ports.
+    // A monotonically changing query token makes each routing table a new PAC URL.
+    this.revision = 0;
     this.fetches = 0; // сколько раз система или браузер скачивали PAC
     this.lastFetch = 0;
     this.onFetch = null; // (count, sinceLastMs) => void
@@ -90,17 +94,19 @@ class PacServer {
   }
 
   get url() {
-    return `http://127.0.0.1:${this.port}/proxy.pac`;
+    return `http://127.0.0.1:${this.port}/proxy.pac?v=${this.revision}`;
   }
 
   /** domains пустой: все запросы идут напрямую (защита выключена). */
   update(domains, socksPort) {
     this.content = buildPac(domains, socksPort);
+    this.revision++;
   }
 
   /** Несколько групп с разными портами; пустой список: всё напрямую. */
   updateGroups(groups) {
     this.content = buildPacGroups(groups);
+    this.revision++;
   }
 
   async stop() {
