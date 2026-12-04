@@ -146,7 +146,8 @@ object SingBoxConfig {
 
     /**
      * UDP-aware gateway for the Android TUN adapter.
-     * TCP is explicitly detoured to the local ByeDPI/tpws SOCKS listener; UDP never enters that TCP-only proxy.
+     * TCP uses the local ByeDPI/tpws SOCKS listener. UDP defaults to direct/WARP, with an
+     * explicit WhatsApp exception: its dedicated ByeDPI SOCKS listener also accepts UDP ASSOCIATE.
      */
     fun tcpUdpRouter(
         inboundPort: Int,
@@ -376,7 +377,10 @@ object SingBoxRunner {
                 onLog("sing-box router config rejected: ${output.trim().take(500)}")
                 return false
             }
-            onLog("sing-box router: TCP -> ${tcpEngine.uppercase()} SOCKS :$tcpProxyPort; UDP -> ${if (warp) "WARP" else "direct"}; DNS=$dns")
+            val whatsappUdpRoute = whatsappUdpEnabled && serviceRoutes.any { it.first == "whatsapp" }
+            val udpSummary = if (warp) "WARP" else "direct"
+            val whatsappUdpSummary = if (whatsappUdpRoute) "; WhatsApp UDP -> ByeDPI SOCKS" else ""
+            onLog("sing-box router: TCP -> ${tcpEngine.uppercase()} SOCKS :$tcpProxyPort; UDP -> $udpSummary$whatsappUdpSummary; DNS=$dns")
             proc.start(listOf(bin.path, "run", "-c", file.path, "-D", dir.path), inboundPort, onLog, 8000)
         } catch (e: Exception) {
             onLog("sing-box router startup failed: ${e.message}")
