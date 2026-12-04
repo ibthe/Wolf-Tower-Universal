@@ -222,10 +222,6 @@ function render() {
   $('hint').classList.toggle('amber', !S.running && !chosen.length);
   renderServices();
 
-  $('licenseChip').hidden = false;
-  $('licTitle').textContent = tr('Бесплатная версия');
-  $('licSub').textContent = '';
-
   // ----- стратегия
   const cur = S.chosen[profile.id];
   const byeDpiSelected = (S.engineMode || 'byedpi') === 'byedpi';

@@ -3,7 +3,7 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { buildGroups, enabledIds, supported, BASE, forName } = require('./profiles');
+const { buildGroups, enabledIds, supported, BASE, forName, defaultStrategyFor } = require('./profiles');
 const { PacServer } = require('./pac');
 const { DohSocks } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
@@ -246,7 +246,7 @@ class Engine extends EventEmitter {
   }
 
   strategyFor(id) {
-    return this.store.get('strategy_' + id, this.config.defaultStrategy);
+    return this.store.get('strategy_' + id, defaultStrategyFor(this.config, id));
   }
 
   selection() {

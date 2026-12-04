@@ -18,9 +18,7 @@ object DiagReport {
         sb.appendLine("Сеть: ${NetId.describe(ctx)}")
         val pm = ctx.getSystemService(PowerManager::class.java)
         sb.appendLine("Без ограничений батареи: ${pm?.isIgnoringBatteryOptimizations(ctx.packageName)}")
-        sb.appendLine("Лицензия: ${LicenseManager.describe(LicenseManager.status(ctx))}")
-        sb.appendLine("ID устройства: ${LicenseManager.deviceId(ctx)}")
-        sb.appendLine("DoH: ${Settings.dohEnabled(ctx)}, блокировка QUIC: ${Settings.blockQuicPref(ctx) ?: "авто"}")
+        sb.appendLine("DoH: ${Settings.dohEnabled(ctx)}, блокировка QUIC: авто")
         sb.appendLine(
             "Способ обхода: ${Engines.label(Engines.current(ctx))} (в сборке: " +
                 Engines.ALL.filter { Engines.available(ctx, it) }.joinToString { Engines.label(it) } + ")"
@@ -60,7 +58,7 @@ object DiagReport {
         val enabled = Settings.enabledIds(ctx)
         for (p in config.profiles) {
             val state = if (p.id in enabled) "вкл" else "выкл"
-            sb.appendLine("- ${p.name}: $state, стратегия ${Settings.strategyFor(ctx, p.id, config.defaultStrategy)}")
+            sb.appendLine("- ${p.name}: $state, стратегия ${Settings.strategyFor(ctx, p.id, config.defaultFor(p))}")
         }
         val report = AutoProbe.state.value.report
         if (report.isNotBlank()) {

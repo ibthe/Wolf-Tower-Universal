@@ -2,7 +2,7 @@ const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, clipboard, shell, 
 const fs = require('fs');
 const path = require('path');
 const { Store } = require('./src/store');
-const { loadConfig, forName, buildGroups, parseRaw, supported, enabledIds: enabledOf, BASE } = require('./src/profiles');
+const { loadConfig, forName, buildGroups, parseRaw, supported, enabledIds: enabledOf, BASE, defaultStrategyFor } = require('./src/profiles');
 const { Engine, ByeDpi, freePort } = require('./src/engine');
 const { hasWinwsSupport, effectiveDesktopEngine } = require('./src/native-engines');
 const i18n = require('./src/i18n');
@@ -38,7 +38,7 @@ let probe = { running: false, done: false, progress: '', report: '', scores: {} 
 const logs = [];
 
 const enabledIds = () => enabledOf(config, store);
-const strategyFor = (id) => store.get('strategy_' + id, config.defaultStrategy);
+const strategyFor = (id) => store.get('strategy_' + id, defaultStrategyFor(config, id));
 
 function appendLog(msg) {
   const t = new Date().toTimeString().slice(0, 8);
@@ -81,7 +81,6 @@ function snapshot() {
     enabled: enabledIds(),
     chosen,
     ranking, // найденные автоподбором пути по сервисам: лучший первым, с замерами
-    license: { plan: 'free' },
     probe,
     port: engine.socksPort || store.get('socksPort', 18080),
   };
@@ -95,13 +94,13 @@ function pushState() {
 function updateTray() {
   if (!tray) return;
   const menu = Menu.buildFromTemplate([
-    { label: tr('Открыть Wolf Tower'), click: showWindow },
+    { label: tr('Открыть Wolf Tower U'), click: showWindow },
     { label: engine.running ? tr('Выключить защиту') : tr('Включить защиту'), click: () => toggleProtection() },
     { type: 'separator' },
     { label: tr('Выход'), click: () => app.quit() },
   ]);
   tray.setContextMenu(menu);
-  tray.setToolTip(engine.running ? tr('Wolf Tower: защита включена') : tr('Wolf Tower: защита выключена'));
+  tray.setToolTip(engine.running ? tr('Wolf Tower U: защита включена') : tr('Wolf Tower U: защита выключена'));
 }
 
 function showWindow() {
@@ -209,7 +208,7 @@ function createWindow() {
     height: smokeShot ? 1700 : 820,
     minWidth: 440,
     minHeight: 560,
-    title: 'Wolf Tower',
+    title: 'Wolf Tower U',
     icon: path.join(resourcesDir, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

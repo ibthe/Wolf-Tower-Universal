@@ -21,9 +21,13 @@ data class Profile(
      */
     val probeMinBytes: Int = Prober.DEFAULT_MIN_BYTES,
     val probeBudgetMs: Int = 0,
+    /** Стратегия по умолчанию для этого сервиса; null = общая default_strategy. */
+    val defaultStrategy: String? = null,
 )
 
 data class ProfilesConfig(val profiles: List<Profile>, val strategies: List<String>, val defaultStrategy: String) {
+    /** Стратегия по умолчанию для сервиса: своя из profiles.json, иначе общая. */
+    fun defaultFor(p: Profile): String = p.defaultStrategy ?: defaultStrategy
 }
 
 object ProfilesRepository {
@@ -47,6 +51,7 @@ object ProfilesRepository {
                 matchAll = o.optBoolean("match_all", false),
                 probeMinBytes = o.optInt("probe_min_bytes", Prober.DEFAULT_MIN_BYTES),
                 probeBudgetMs = o.optInt("probe_budget_ms", 0),
+                defaultStrategy = o.optString("default_strategy", "").ifEmpty { null },
             )
         }
         val strategies = root.optJSONArray("strategies").strings()

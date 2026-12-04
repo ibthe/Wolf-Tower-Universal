@@ -3,7 +3,7 @@ const os = require('os');
 /** Текст диагностики для поддержки. Без IP-адресов, трафика и самого ключа. */
 function buildReport({ version, config, enabled, strategyFor, probeReport, port, running, logs, engineMode = 'byedpi', state = [] }) {
   const lines = [];
-  lines.push(`Wolf Tower ${version} (компьютер)`);
+  lines.push(`Wolf Tower U ${version} (компьютер)`);
   lines.push(`ОС: ${process.platform} ${process.arch}, ${os.release()}`);
   lines.push(`Защита запущена: ${running}, движок: ${engineMode}, порт SOCKS: ${port || '-'}`);
   if (engineMode.startsWith('zapret-winws')) {

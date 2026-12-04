@@ -128,6 +128,12 @@ function buildGroups(selection) {
   return out;
 }
 
+/** Стратегия по умолчанию для сервиса: своя из profiles.json, иначе общая. */
+function defaultStrategyFor(config, id) {
+  const p = (config.profiles || []).find((x) => x.id === id);
+  return (p && p.defaultStrategy) || config.defaultStrategy;
+}
+
 function parseConfig(json) {
   const profiles = (json.profiles || []).map((o) => ({
     id: o.id,
@@ -140,6 +146,8 @@ function parseConfig(json) {
     // порог пробы при подборе: страница должна дойти до probeMinBytes за probeBudgetMs (0 = без лимита по времени)
     probeMinBytes: o.probe_min_bytes || 40000,
     probeBudgetMs: o.probe_budget_ms || 0,
+    // стратегия по умолчанию для сервиса (null = общая default_strategy)
+    defaultStrategy: o.default_strategy || null,
   }));
   const strategies = [...(json.strategies || [])];
   if (process.platform === 'darwin') {
@@ -188,4 +196,4 @@ function enabledIds(config, store) {
   return Array.isArray(saved) ? all.filter((id) => saved.includes(id)) : all;
 }
 
-module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig };
+module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig, defaultStrategyFor };

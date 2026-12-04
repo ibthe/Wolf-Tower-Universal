@@ -28,7 +28,7 @@ class VpnTileService : TileService() {
                 return
             }
             val needPermission = VpnService.prepare(this) != null
-            val ready = LicenseManager.canRun(this) && Settings.enabledIds(this).isNotEmpty()
+            val ready = Settings.enabledIds(this).isNotEmpty()
             if (needPermission || !ready) {
                 openApp()
                 return
