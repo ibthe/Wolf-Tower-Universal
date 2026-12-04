@@ -320,9 +320,9 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     ]);
     assert.deepStrictEqual(routes, [
       { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
-      { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder+udp' },
-      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder+udp', maxAttempts: 8 },
-      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder+udp', maxAttempts: 8 },
+      { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
+      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder0', maxAttempts: 8 },
+      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder0', maxAttempts: 8 },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
@@ -337,7 +337,10 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   await test('одна и та же disorder+udp превращается в разные цепочки для разных сервисов', () => {
-    assert.deepStrictEqual(forService('whatsapp', 'disorder+udp'), ['-d1+s', '-a1']);
+    assert.deepStrictEqual(forService('whatsapp', 'disorder+udp'), ['-d1']);
+    assert.deepStrictEqual(forService('whatsapp', 'split+disorder'), forName('chain'));
+    assert.deepStrictEqual(forService('whatsapp', 'split+udp'), ['-s1']);
+    assert.deepStrictEqual(forService('whatsapp', 'chain+udp'), forName('chain'));
     assert.deepStrictEqual(forService('youtube', 'disorder+udp'), forName('chain-tlsrec'));
     assert.deepStrictEqual(forService('instagram', 'disorder+udp'), forName('chain-mix2'));
     const [yt, ig, wa] = config.profiles;
@@ -346,12 +349,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       { profile: ig, strategy: 'disorder+udp' },
       { profile: wa, strategy: 'disorder+udp' },
     ]);
-    assert(args.includes('-a1'), 'UDP-параметр остаётся в профиле WhatsApp');
+    assert(!args.includes('-a1'), 'WhatsApp ByeDPI TCP worker must not receive a UDP spoof flag; sing-box owns UDP');
     const ytStart = args.findIndex((x) => x.startsWith(':youtube.com '));
     const igStart = args.findIndex((x) => x.startsWith(':instagram.com '));
     assert(ytStart >= 0 && igStart >= 0);
     assert.deepStrictEqual(args.slice(ytStart + 1, args.indexOf('--auto=none', ytStart)), forName('chain-tlsrec'));
     assert.deepStrictEqual(args.slice(igStart + 1, args.indexOf('--auto=none', igStart)), forName('chain-mix2'));
+    const waStart = args.findIndex((x) => x.startsWith(':whatsapp.com '));
+    assert(waStart >= 0);
+    assert.deepStrictEqual(args.slice(waStart + 1), forName('disorder0'));
+    assert.deepStrictEqual(forService('whatsapp', config.defaultStrategy), forName('chain'), 'default TLS-only strategy must become no-SNI-capable for WhatsApp');
     assert.strictEqual(config.defaultStrategy, 'split+disorder');
   });
 
