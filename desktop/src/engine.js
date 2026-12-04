@@ -5,7 +5,7 @@ const net = require('net');
 const path = require('path');
 const { buildGroups, enabledIds, supported, BASE, forName, serviceStrategyName } = require('./profiles');
 const { PacServer } = require('./pac');
-const { DohSocks, dohResolve } = require('./dohsocks');
+const { DohSocks, dohResolve, dohResolveWhatsApp } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
 const { Health } = require('./health');
 const { physicalInterface, physicalIPv4, physicalGateway, buildMacUtunSingBoxConfig, MacUtunSingBox, MacUtunController } = require('./macos-utun');
@@ -465,6 +465,7 @@ class Engine extends EventEmitter {
         listeners: ['main'],
         log: (m) => this.log(m),
         doh: (name) => dohResolve(name, 3000, 250, physicalIp, 'A'),
+        dohWhatsApp: (name) => dohResolveWhatsApp(name, 3000, 700, physicalIp, 'A'),
         doh6: (name) => dohResolve(name, 3000, 250, physicalIp, 'AAAA'),
         ipv6Upstream: true,
         lookup: async () => { throw new Error('system DNS disabled in full utun mode to prevent mapdns recursion'); },
@@ -587,6 +588,7 @@ class Engine extends EventEmitter {
       routes: spec.extras.map((e) => ({ name: e.name, domains: e.domains, port: e.port, fallback: e.fallback })),
       listeners: this.listenerLabels(spec.sel),
       log: (m) => this.log(m),
+      dohWhatsApp: dohResolveWhatsApp,
       known: this.store.get('knownGoodIps', {}),
       onKnown: (ips) => this.store.set('knownGoodIps', ips),
     });
