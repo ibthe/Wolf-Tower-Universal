@@ -328,6 +328,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
     assert.deepStrictEqual(buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]), []);
     assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['disorder0', 'disorder0']);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: config.defaultStrategy }]).map((r) => r.strategy), ['chain', 'chain'],
+      'the default TLS-only strategy must not be sent to WhatsApp Web/media routes');
     const router = new DohSocks({ directFallback: false, upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
     assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
     assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (selected strategy)');
