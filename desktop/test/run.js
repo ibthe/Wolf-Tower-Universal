@@ -12,7 +12,6 @@ const { execFileSync } = require('child_process');
 const { buildGroups, loadConfig, forName, forService, parseRaw, enabledIds, supported, BASE, defaultStrategyFor } = require('../src/profiles');
 const { buildPac, PacServer } = require('../src/pac');
 const { Store } = require('../src/store');
-const { License } = require('../src/license');
 const { probeHost, measureHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
@@ -184,11 +183,11 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(i18n.load([path.join(root, 'i18n', 'translations.json')]));
     i18n.setLang('ru');
     assert.strictEqual(i18n.tr('Сервисы'), 'Сервисы');
-    assert.strictEqual(i18n.trf('Осталось {0}', '5 дней'), 'Осталось 5 дней');
+    assert.strictEqual(i18n.trf('Примеры: {0}', 'a'), 'Примеры: a');
     assert.strictEqual(i18n.plural(5, 'день', 'дня', 'дней'), 'дней');
     i18n.setLang('en');
     assert.strictEqual(i18n.tr('Сервисы'), 'Services');
-    assert.strictEqual(i18n.trf('Осталось {0}', 3), '3 left');
+    assert.strictEqual(i18n.trf('Примеры: {0}', 3), 'Examples: 3');
     assert.strictEqual(i18n.plural(1, 'день', 'дня', 'дней'), 'day');
     assert.strictEqual(i18n.plural(5, 'день', 'дня', 'дней'), 'days');
     assert.strictEqual(i18n.tr('нет такого ключа'), 'нет такого ключа');
@@ -200,17 +199,6 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(i18n.getLang(), 'ce', 'неизвестный язык игнорируется');
     assert.deepStrictEqual([i18n.fromLocale('ru-RU'), i18n.fromLocale('ce'), i18n.fromLocale('de-DE'), i18n.fromLocale('')], ['ru', 'ce', 'en', 'en']);
     i18n.setLang('ru');
-  });
-
-  await test('лицензия: сообщения переводятся вслед за языком', () => {
-    const i18n = require('../src/i18n');
-    i18n.setLang('en');
-    const { License } = require('../src/license');
-    const lic = new License({ store: new Store(path.join(tmp, 'li18n')), publicKeyB64: '', machineId: 'x' });
-    assert.strictEqual(lic.verifyKey('bad').reason, 'Invalid key format');
-    assert.strictEqual(lic.describe({ kind: 'not_activated' }), 'The app is not activated. Enter a license or trial key.');
-    i18n.setLang('ru');
-    assert.strictEqual(lic.verifyKey('bad').reason, 'Неверный формат ключа');
   });
 
   await test('отдельные маршруты сохраняют специальные длинные цепочки YouTube и WhatsApp', () => {
@@ -408,56 +396,6 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(body.d.includes('127.0.0.1:1234'));
     assert.strictEqual(body.type, 'application/x-ns-proxy-autoconfig');
     await s.stop();
-  });
-
-  // ---------------- лицензии: ключи выпускает настоящий keygen (Python), проверяет Node
-  const lic = {};
-  try {
-    const keysDir = path.join(tmp, 'keys');
-    fs.mkdirSync(keysDir);
-    const env = { ...process.env, PYTHONUTF8: '1', PYTHONIOENCODING: 'utf-8', WT_KEYS_DIR: keysDir, WT_PRIVATE_KEY: path.join(keysDir, 'private_key.pem') };
-    const kg = path.join(root, 'tools', 'license', 'keygen.py');
-    const py = (...a) => execFileSync(process.platform === 'win32' ? 'python' : 'python3', [kg, ...a], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-    lic.pub = py('init').split('\n').pop().trim();
-    lic.any = py('issue', '--days', '30', '--any-device');
-    lic.perp = py('issue', '--perpetual', '--any-device');
-    lic.dev = py('issue', '--trial', '--device', 'ABCD-EF01-2345');
-    lic.other = py('issue', '--days', '30', '--device', 'ABCD-EF01-2345');
-  } catch (e) {
-    lic.error = e.message + (e.stderr ? '\\n' + String(e.stderr).trim() : '');
-  }
-  const mk = (extra = {}) =>
-    new License({ store: new Store(fs.mkdtempSync(path.join(tmp, 's-'))), publicKeyB64: lic.pub, machineId: 'test-machine', skewFn: async () => 0, ...extra });
-
-  await test('лицензия: ключ из Python проверяется в Node', () => {
-    assert(!lic.error, lic.error);
-    const l = mk();
-    assert(l.verifyKey(lic.any).ok);
-    assert(l.verifyKey(lic.perp).ok);
-    assert.strictEqual(l.verifyKey(lic.perp).untilMs, null);
-  });
-
-  await test('лицензия: подделка, чужой формат, чужое устройство', () => {
-    const l = mk();
-    const parts = lic.any.split('.');
-    const forged = `${parts[0]}.${parts[1].slice(0, -2)}AA.${parts[2]}`;
-    assert(!l.verifyKey(forged).ok);
-    assert(!l.verifyKey('мусор').ok);
-    assert(!l.verifyKey(lic.dev).ok, 'ключ для другого устройства не должен подойти');
-    assert(/другого устройства/.test(l.verifyKey(lic.dev).reason));
-  });
-
-  await test('лицензия: привязка к устройству совпадает с форматом Android', () => {
-    const l = mk();
-    assert(/^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(l.deviceId));
-  });
-
-  await test('лицензия отключена: запуск доступен без ключа и срока', () => {
-    const l = mk();
-    assert.strictEqual(l.status().kind, 'licensed');
-    assert.strictEqual(l.status().plan, 'free');
-    assert.strictEqual(l.status().until, null);
-    assert.strictEqual(l.canRun(), true);
   });
 
   await test('автоподбор: максимум успехов, при равенстве более ранний', () => {

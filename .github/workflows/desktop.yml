@@ -1,6 +1,5 @@
 name: Desktop build (Windows, macOS)
 # Desktop CI includes native-engine compilation, cross-platform tests, and installer packaging.
-# Python is provisioned on all test runners for the cross-language license integration test.
 on:
   workflow_dispatch:
   pull_request:
@@ -78,11 +77,6 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install license test dependency
-        run: python -m pip install cryptography
       - uses: actions/download-artifact@v4
         with:
           name: ciadpi-windows
@@ -164,11 +158,6 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install license test dependency
-        run: python -m pip install cryptography
       - name: Make macOS engines executable
         run: chmod +x desktop/resources/bin/darwin/*
       - name: Install desktop dependencies
@@ -215,11 +204,6 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: desktop/package-lock.json
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install license test dependency
-        run: python -m pip install cryptography
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.bye }}
@@ -249,10 +233,6 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-      - run: python -m pip install cryptography
       - name: Build ciadpi
         run: make -C third_party/byedpi
       - uses: actions/setup-node@v4

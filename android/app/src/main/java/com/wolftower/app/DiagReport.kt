@@ -18,8 +18,6 @@ object DiagReport {
         sb.appendLine("Сеть: ${NetId.describe(ctx)}")
         val pm = ctx.getSystemService(PowerManager::class.java)
         sb.appendLine("Без ограничений батареи: ${pm?.isIgnoringBatteryOptimizations(ctx.packageName)}")
-        sb.appendLine("Лицензия: ${LicenseManager.describe(LicenseManager.status(ctx))}")
-        sb.appendLine("ID устройства: ${LicenseManager.deviceId(ctx)}")
         sb.appendLine("DoH: ${Settings.dohEnabled(ctx)}, блокировка QUIC: авто")
         sb.appendLine(
             "Способ обхода: ${Engines.label(Engines.current(ctx))} (в сборке: " +

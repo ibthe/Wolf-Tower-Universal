@@ -338,3 +338,12 @@ Changes made after this audit (branch `arena/9ebde98f-wolf-tower-universal`).
 - A8: whether Instagram should keep the generic Facebook and Meta domains.
 - B3: the Chechen (`ce`) value of the DoH key is still the Russian sentence. It needs a native reviewer.
 - Device checks: the DoH/UDP behaviour and the WhatsApp `disorder0` default have not been tested on a phone.
+
+### Update (second pass, same branch)
+
+- A4 done: all three services are enabled by default on Android and desktop.
+- A5 done: licence code removed (Android `License.kt`, desktop `src/license.js`, `tools/license/`, the public key asset, licence tests, licence CI steps, and the `cryptography` installs). Component licence texts stay.
+- A7 done: the product name is "Wolf Tower U" in the app, desktop UI, tray, diagnostics, and docs. The desktop `author` field is unchanged.
+- A8 left as is (Instagram keeps its domains, per the owner).
+- i18n: 48 dead keys removed, 4 added for the new name. Coverage test passes.
+- Verification: desktop suite 68/68 with the real ciadpi (0 FAIL). Kotlin still not compiled.

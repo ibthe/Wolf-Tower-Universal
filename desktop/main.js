@@ -81,7 +81,6 @@ function snapshot() {
     enabled: enabledIds(),
     chosen,
     ranking, // найденные автоподбором пути по сервисам: лучший первым, с замерами
-    license: { plan: 'free' },
     probe,
     port: engine.socksPort || store.get('socksPort', 18080),
   };
@@ -95,13 +94,13 @@ function pushState() {
 function updateTray() {
   if (!tray) return;
   const menu = Menu.buildFromTemplate([
-    { label: tr('Открыть Wolf Tower'), click: showWindow },
+    { label: tr('Открыть Wolf Tower U'), click: showWindow },
     { label: engine.running ? tr('Выключить защиту') : tr('Включить защиту'), click: () => toggleProtection() },
     { type: 'separator' },
     { label: tr('Выход'), click: () => app.quit() },
   ]);
   tray.setContextMenu(menu);
-  tray.setToolTip(engine.running ? tr('Wolf Tower: защита включена') : tr('Wolf Tower: защита выключена'));
+  tray.setToolTip(engine.running ? tr('Wolf Tower U: защита включена') : tr('Wolf Tower U: защита выключена'));
 }
 
 function showWindow() {
@@ -209,7 +208,7 @@ function createWindow() {
     height: smokeShot ? 1700 : 820,
     minWidth: 440,
     minHeight: 560,
-    title: 'Wolf Tower',
+    title: 'Wolf Tower U',
     icon: path.join(resourcesDir, 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

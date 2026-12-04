@@ -57,15 +57,6 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 @keyframes pulse { 0% { transform: scale(.95); opacity: .55; } 100% { transform: scale(1.35); opacity: 0; } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ---------- лицензия ---------- */
-.license-chip {
-  display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 16px;
-  background: var(--surface); border: 1px solid var(--outline);
-}
-.license-chip .key { color: var(--ok); }
-.license-chip.soon .key { color: var(--amber); }
-.license-chip.soon #licSub { color: var(--amber); }
-.lic-title { font-weight: 500; font-size: 15px; }
 .ico { width: 22px; height: 22px; flex: none; }
 .idbox { background: var(--surface-hi); border-radius: 14px; padding: 14px; font-size: 20px; font-weight: 600; letter-spacing: 1px; }
 

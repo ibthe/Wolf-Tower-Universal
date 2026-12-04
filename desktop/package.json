@@ -1,7 +1,7 @@
 {
   "name": "wolf-tower-desktop",
   "version": "0.1.0",
-  "description": "Wolf Tower для Windows и macOS",
+  "description": "Wolf Tower U для Windows и macOS",
   "main": "main.js",
   "private": true,
   "author": "Wolf Tower",
@@ -19,7 +19,7 @@
   },
   "build": {
     "appId": "com.wolftower.desktop",
-    "productName": "Wolf Tower",
+    "productName": "Wolf Tower U",
     "files": [
       "main.js",
       "preload.js",

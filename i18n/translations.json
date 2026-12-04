@@ -11,10 +11,6 @@
   "en": "Choosing a strategy…",
   "ce": "Стратеги харжар…"
  },
- "Проверка лицензии…": {
-  "en": "Checking the license…",
-  "ce": "Лицензи таллар…"
- },
  "{0} идёт через обход. Сеть: {1}": {
   "en": "{0} is going through the bypass. Network: {1}",
   "ce": "{0}: обход болх беш бу. Сеть: {1}"
@@ -30,10 +26,6 @@
  "{0} идут через обход": {
   "en": "{0} are going through the bypass",
   "ce": "{0}: обход болх беш бу"
- },
- "Для запуска введите лицензионный ключ": {
-  "en": "Enter a license key to start",
-  "ce": "Дӏаболо лицензионни ключ яздан"
  },
  "Включите хотя бы один сервис ниже": {
   "en": "Turn on at least one service below",
@@ -71,77 +63,13 @@
   "en": "To change the set of services, stop the protection first.",
   "ce": "Сервисаш хийца, хьалха ларар саца."
  },
- "Ключ принят": {
-  "en": "Key accepted",
-  "ce": "Ключ дӏаэцна"
- },
- "Пробная лицензия": {
-  "en": "Trial license",
-  "ce": "Тест лицензи"
- },
- "Лицензия активна": {
-  "en": "License active",
-  "ce": "Лицензи болх беш бу"
- },
- "Осталось {0}": {
-  "en": "{0} left",
-  "ce": "Дисина: {0}"
- },
- "Бессрочная": {
-  "en": "No expiry",
-  "ce": "Хан йоцуш"
- },
- "Активация": {
-  "en": "Activation",
-  "ce": "Активаци"
- },
- "ID устройства (нужен для ключа с привязкой)": {
-  "en": "Device ID (needed for a device-bound key)",
-  "ce": "Гӏирсан ID (гӏирсаца бӏогӏам болчу ключана оьшу)"
- },
- "Копировать ID": {
-  "en": "Copy ID",
-  "ce": "ID копи дан"
- },
  "Скопировано": {
   "en": "Copied",
   "ce": "Копи дина"
  },
- "Поделиться": {
-  "en": "Share",
-  "ce": "Дӏадахьийта"
- },
- "ID устройства Wolf Tower: {0}": {
-  "en": "Wolf Tower device ID: {0}",
-  "ce": "Wolf Tower гӏирсан ID: {0}"
- },
- "Отправить ID": {
-  "en": "Send ID",
-  "ce": "ID дӏадахьийта"
- },
- "Лицензионный ключ": {
-  "en": "License key",
-  "ce": "Лицензионни ключ"
- },
- "Проверка…": {
-  "en": "Checking…",
-  "ce": "Таллар…"
- },
- "Активировать": {
-  "en": "Activate",
-  "ce": "Активаци дан"
- },
- "Вставить": {
-  "en": "Paste",
-  "ce": "Чу дилла"
- },
  "Отмена": {
   "en": "Cancel",
   "ce": "Отмена"
- },
- "Ввести другой ключ": {
-  "en": "Enter another key",
-  "ce": "Вукх ключ яздан"
  },
  "Последний сбой (можно скопировать и прислать)": {
   "en": "Last crash (you can copy and send it)",
@@ -195,21 +123,9 @@
   "en": "Diagnostics: {0}…",
   "ce": "Диагностика: {0}…"
  },
- "{0}: ничего не сработало (0/{1}).\n   Диагностика {2}: {3}": {
-  "en": "{0}: nothing worked (0/{1}).\n   Diagnostics {2}: {3}",
-  "ce": "{0}: цхьаъ а ца болхбелира (0/{1}).\n   Диагностика {2}: {3}"
- },
- "{0}: ничего не сработало (0/{1}). Возможна блокировка по IP или подмена DNS.": {
-  "en": "{0}: nothing worked (0/{1}). Possible IP block or DNS spoofing.",
-  "ce": "{0}: цхьаъ а ца болхбелира (0/{1}). IP-ца блокировка я DNS хийцам хила тарло."
- },
  "обход не нужен": {
   "en": "no bypass needed",
   "ce": "обход ца оьшу"
- },
- "{0}: {1} ({2}/{3})": {
-  "en": "{0}: {1} ({2}/{3})",
-  "ce": "{0}: {1} ({2}/{3})"
  },
  "не удалось запустить ByeDPI": {
   "en": "could not start ByeDPI",
@@ -226,14 +142,6 @@
  "адреса DNS телефона ({0}) и DoH ({1}) не совпадают, возможна подмена DNS (но у CDN это бывает и в норме). ": {
   "en": "the phone's DNS ({0}) and DoH ({1}) addresses differ, DNS spoofing is possible (though this is normal for CDNs). ",
   "ce": "телефонан DNS ({0}) а, DoH ({1}) а адресаш цхьатера дац, DNS хийцам хила тарло (CDN-ашна и цуьнан нийса а ду). "
- },
- "TCP до {0}:443 не устанавливается (таймаут или отказ): похоже на блокировку по IP. ByeDPI такое не обходит, нужен прокси/VPN вне сети оператора": {
-  "en": "TCP to {0}:443 cannot be established (timeout or refusal): looks like an IP block. ByeDPI cannot bypass that, a proxy/VPN outside the operator's network is needed",
-  "ce": "TCP {0}:443 тӏе ца хуьлу (хан чекх я юхахӏиттор): IP-ца блокировка санна ю. ByeDPI и ца йоккху, операторан сетега арахь прокси/VPN оьшу"
- },
- "напрямую всё открывается, проблема, вероятно, в самом тесте или временная": {
-  "en": "everything opens directly; the problem is probably in the test itself or temporary",
-  "ce": "ширхьа ерриг схьаелла, дарба тестехь я кӏеззиг хан ю"
  },
  "TLS отвечает, но сертификат не подходит: на пути подставной сервер (подмена DNS или перехват)": {
   "en": "TLS answers, but the certificate does not match: there is a fake server on the path (DNS spoofing or interception)",
@@ -331,10 +239,6 @@
   "en": "Copy diagnostics",
   "ce": "Диагностика копи дан"
  },
- "Wolf Tower: диагностика": {
-  "en": "Wolf Tower: diagnostics",
-  "ce": "Wolf Tower: диагностика"
- },
  "В отчёт попадают версия Android, модель, тип сети и оператор, выбранная стратегия и лог. IP-адреса, трафик и сам ключ не включаются.": {
   "en": "The report includes the Android version, model, network type and operator, the chosen strategy and the log. IP addresses, traffic and the key itself are not included.",
   "ce": "Отчётехь Android версий, модель, сетан тайп а, оператор а, харжийна стратеги а, журнал а чуйогӏу. IP-адресаш, трафик, ключ шех а чуйоцу."
@@ -358,10 +262,6 @@
  "Включить или выключить защиту": {
   "en": "Turn protection on or off",
   "ce": "Ларар хьалаайбе я сацае"
- },
- "Нужен лицензионный ключ": {
-  "en": "A license key is required",
-  "ce": "Лицензионни ключ оьшу"
  },
  "Не выбран ни один сервис": {
   "en": "No service selected",
@@ -390,66 +290,6 @@
  "Остановить": {
   "en": "Stop",
   "ce": "Саца"
- },
- "Время отстаёт от сетевого, ключ деактивирован": {
-  "en": "The clock is behind network time, the key has been deactivated",
-  "ce": "Хан сетан хенах юха ду, ключ дӏаяьккхина"
- },
- "Неверный формат ключа": {
-  "en": "Invalid key format",
-  "ce": "Ключан формат нийса дац"
- },
- "В приложении не задан публичный ключ лицензий": {
-  "en": "The app has no license public key",
-  "ce": "Приложенехь лицензийн публичи ключ ца дӏаяздина"
- },
- "Ключ не прошёл проверку подписи": {
-  "en": "The key failed signature verification",
-  "ce": "Ключ кехатмар талларехь ца даьлла"
- },
- "Ключ выпущен для другого устройства": {
-  "en": "The key was issued for another device",
-  "ce": "Ключ вукху гӏирсана арадаьккхина"
- },
- "Время на телефоне отстаёт от сетевого. Включите автоматическое время и повторите.": {
-  "en": "The phone's clock is behind network time. Turn on automatic time and try again.",
-  "ce": "Телефонан хан сетан хенах юха ду. Автоматически хан хьалаайбе, юха а гӏо."
- },
- "Время на компьютере отстаёт от сетевого. Включите автоматическое время и повторите.": {
-  "en": "The computer's clock is behind network time. Turn on automatic time and try again.",
-  "ce": "Компьютеран хан сетан хенах юха ду. Автоматически хан хьалаайбе, юха а гӏо."
- },
- "Нужен интернет, чтобы проверить время после прошлого нарушения.": {
-  "en": "An internet connection is needed to check the time after the earlier violation.",
-  "ce": "Хьалха хилла цатемам хан талла интернет оьшу."
- },
- "Срок действия этого ключа уже истёк": {
-  "en": "This key has already expired",
-  "ce": "Ишттачу ключан хан чекхъяьлла"
- },
- "{0} (бессрочная)": {
-  "en": "{0} (no expiry)",
-  "ce": "{0} (хан йоцуш)"
- },
- "{0} до {1}": {
-  "en": "{0} until {1}",
-  "ce": "{0} {1} кхаччалца"
- },
- "Приложение не активировано. Введите лицензионный или пробный ключ.": {
-  "en": "The app is not activated. Enter a license or trial key.",
-  "ce": "Приложени активаци ца дина. Лицензионни я тест ключ яздан."
- },
- "Срок лицензии истёк. Введите новый ключ.": {
-  "en": "The license has expired. Enter a new key.",
-  "ce": "Лицензин хан чекхъяьлла. Керла ключ яздан."
- },
- "Время на телефоне отстаёт от сетевого, ключ деактивирован. Включите автоматическое время, подключитесь к интернету и введите ключ заново.": {
-  "en": "The phone's clock is behind network time, the key was deactivated. Turn on automatic time, connect to the internet and enter the key again.",
-  "ce": "Телефонан хан сетан хенах юха ду, ключ дӏаяьккхина. Автоматически хан хьалаайбе, интернет тӏе юкъаметта, ключ юха яздан."
- },
- "Время на компьютере отстаёт от сетевого, ключ деактивирован. Включите автоматическое время, подключитесь к интернету и введите ключ заново.": {
-  "en": "The computer's clock is behind network time, the key was deactivated. Turn on automatic time, connect to the internet and enter the key again.",
-  "ce": "Компьютеран хан сетан хенах юха ду, ключ дӏаяьккхина. Автоматически хан хьалаайбе, интернет тӏе юкъаметта, ключ юха яздан."
  },
  "день": {
   "en": "day",
@@ -495,10 +335,6 @@
   "en": "Unknown",
   "ce": "Девзаш доцуш"
  },
- "Открыть Wolf Tower": {
-  "en": "Open Wolf Tower",
-  "ce": "Wolf Tower схьаелла"
- },
  "Выключить защиту": {
   "en": "Turn protection off",
   "ce": "Ларар сацае"
@@ -510,14 +346,6 @@
  "Выход": {
   "en": "Quit",
   "ce": "Арадовла"
- },
- "Wolf Tower: защита включена": {
-  "en": "Wolf Tower: protection is on",
-  "ce": "Wolf Tower: ларар болх беш ду"
- },
- "Wolf Tower: защита выключена": {
-  "en": "Wolf Tower: protection is off",
-  "ce": "Wolf Tower: ларар сацийна"
  },
  "Не удалось вернуть прежние настройки прокси: ": {
   "en": "Could not restore the previous proxy settings: ",
@@ -563,14 +391,6 @@
   "en": "Bypass engine",
   "ce": "Даладаларца дӀасахьажор"
  },
- "tpws и sing-box работают только с TCP. Для UDP, QUIC и звонков нужен отдельный сетевой туннель.": {
-  "en": "tpws and sing-box handle TCP only. UDP, QUIC and calls require a separate network tunnel.",
-  "ce": "tpws а, sing-box а TCP тӀехь къамел до. UDP, QUIC а, телефони а ца дӀахьош бу, иза дӀадахьийта декхар ду."
- },
- "Индивидуальные стратегии и автоматический подбор по сервисам доступны в режиме ByeDPI. tpws и sing-box используют собственную общую стратегию для выбранных доменов.": {
-  "en": "Per-service strategies and automatic selection are available in ByeDPI mode. tpws and sing-box use one engine strategy for the selected domains.",
-  "ce": "Декъашхойн стратегеш а, автоматически таллар а ByeDPI режимехь ю. tpws а, sing-box а таллархойн доменашна юкъара стратеги лелош бу."
- },
  "zapret tpws": {
   "en": "zapret tpws",
   "ce": "zapret tpws"
@@ -586,14 +406,6 @@
  "Используется общий режим выбранного движка": {
   "en": "Using the selected engine's shared mode",
   "ce": "Лелош бу хӀокху движенан юкъара режим"
- },
- "zapret winws (WinDivert)": {
-  "en": "zapret winws (WinDivert)",
-  "ce": "zapret winws (WinDivert)"
- },
- "tpws, sing-box и winws работают с TCP. Для UDP, QUIC и звонков нужен отдельный сетевой туннель.": {
-  "en": "tpws, sing-box and winws handle TCP only. UDP, QUIC and calls require a separate network tunnel.",
-  "ce": "tpws, sing-box а, winws а TCP тӀехь къамел до. UDP, QUIC а, телефони а ца дӀахьош бу."
  },
  "tpws, sing-box и winws используют собственную общую стратегию для выбранных доменов.": {
   "en": "tpws, sing-box and winws use their own shared strategy for the selected domains.",
@@ -767,10 +579,6 @@
   "en": "Per-service strategies and automatic selection are available in ByeDPI mode. tpws, sing-box, and winws use their own shared strategy for selected domains.",
   "ce": "Сервисашка стратегеш а автоматически таллам а ByeDPI режимехь бу. tpws, sing-box а winws а таллина доменашна йоккха стратеги лелош"
  },
- "Бесплатная версия": {
-  "en": "Free version",
-  "ce": "Бакъйолу верси"
- },
  "{0}: ни одна стратегия не прошла проверку (0/{1}). Этапы отказа: {2}.": {
   "en": "{0}: no strategy passed the probe (0/{1}). Failure stages: {2}.",
   "ce": "{0}: цхьа а стратеги хьажарехь йоьлла (0/{1}). Хьажарна гӀалаташ: {2}."
@@ -786,5 +594,21 @@
  "; последняя ошибка DoH: {0}": {
   "en": "; last DoH error: {0}",
   "ce": "; DoH тӀехьара гӀалат: {0}"
+ },
+ "Открыть Wolf Tower U": {
+  "en": "Open Wolf Tower U",
+  "ce": "Wolf Tower U схьаелла"
+ },
+ "Wolf Tower U: защита включена": {
+  "en": "Wolf Tower U: protection is on",
+  "ce": "Wolf Tower U: ларар болх беш ду"
+ },
+ "Wolf Tower U: защита выключена": {
+  "en": "Wolf Tower U: protection is off",
+  "ce": "Wolf Tower U: ларар сацийна"
+ },
+ "Wolf Tower U: диагностика": {
+  "en": "Wolf Tower U: diagnostics",
+  "ce": "Wolf Tower U: диагностика"
  }
 }

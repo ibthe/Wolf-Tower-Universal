@@ -645,7 +645,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     val send = Intent(Intent.ACTION_SEND)
                                         .setType("text/plain")
-                                        .putExtra(Intent.EXTRA_SUBJECT, tr("Wolf Tower: диагностика"))
+                                        .putExtra(Intent.EXTRA_SUBJECT, tr("Wolf Tower U: диагностика"))
                                         .putExtra(Intent.EXTRA_TEXT, DiagReport.build(ctx, config))
                                     startActivity(Intent.createChooser(send, tr("Отправить диагностику")))
                                 },

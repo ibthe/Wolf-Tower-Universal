@@ -1,4 +1,4 @@
-# Wolf Tower
+# Wolf Tower U
 
 Приложение для снятия DPI-блокировок. Сборка поддерживает **YouTube**, **Instagram** и **WhatsApp**. Подробности и ограничения версии YouTube/Instagram: [ANALYSIS_YT_IG.md](ANALYSIS_YT_IG.md); универсальная сборка: [README_UNIVERSAL.md](README_UNIVERSAL.md).
 Этап 1: Android. Далее Windows и macOS.

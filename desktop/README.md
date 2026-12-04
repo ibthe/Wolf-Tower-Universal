@@ -1,9 +1,8 @@
-# Wolf Tower для компьютера (Windows и macOS)
+# Wolf Tower U для компьютера (Windows и macOS)
 
 Окно на Electron. Ядро ByeDPI запускается как отдельный процесс (SOCKS5 на 127.0.0.1). В системе включается
 автонастройка прокси (PAC): через ByeDPI идут только сайты выбранных сервисов, остальное напрямую.
-Профили сервисов и лицензионные ключи общие с Android: `profiles/profiles.json`, публичный ключ из
-`android/app/src/main/assets/license_public_key.txt` (копируются скриптом `scripts/prepare.js`).
+Профили сервисов общие с Android: `profiles/profiles.json` (копируется скриптом `scripts/prepare.js`).
 
 ## Сборка
 Готовые программы собирает GitHub Actions (файл `.github/workflows/desktop.yml`): вкладка Actions, запуск
@@ -13,7 +12,7 @@
 
     cd desktop
     npm ci
-    npm test                      # проверки логики (нужен python3 с пакетом cryptography: pip install cryptography)
+    npm test                      # проверки логики
     WT_TEST_CIADPI=/путь/ciadpi npm test   # то же + сквозной тест с настоящим ByeDPI (в CI: задача byedpi-real-tests)
     npm start                     # окно (нужен собранный ciadpi в resources/bin/<ОС>/)
 
@@ -25,7 +24,7 @@
 - При первом включении защиты система попросит пароль администратора (настройка прокси), потом при выходе
   из программы (возврат настроек).
 - Приложение не подписано сертификатом разработчика. Первый запуск: правый клик на программе, "Открыть". Если
-  macOS пишет, что приложение повреждено: `xattr -cr "/Applications/Wolf Tower.app"`.
+  macOS пишет, что приложение повреждено: `xattr -cr "/Applications/Wolf Tower U.app"`.
 
 ## Windows
 - Если в сборке присутствуют все компоненты WinDivert, по умолчанию выбирается `zapret winws`: он обрабатывает выбранные домены на уровне сетевых пакетов и поддерживает TCP/443 и QUIC Initial. При запуске потребуется подтвердить UAC.

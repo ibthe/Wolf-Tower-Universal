@@ -16,7 +16,7 @@ object Settings {
     private const val KEY_ENABLED = "enabled_services"
 
     /** Пока пользователь ничего не выбирал, включены оба сервиса. */
-    private val DEFAULT_ENABLED = setOf("youtube", "instagram")
+    private val DEFAULT_ENABLED = setOf("youtube", "instagram", "whatsapp")
 
     /** Включённые сервисы (id из profiles.json). Пустой набор допустим: тогда запускать нечего. */
     fun enabledIds(ctx: Context): Set<String> {
