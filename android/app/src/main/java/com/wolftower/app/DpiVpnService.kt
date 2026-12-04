@@ -217,9 +217,12 @@ class DpiVpnService : VpnService() {
             }
             val router = LocalProcess("sing-box-transport-router")
             val whatsappUdpEnabled = "-U" !in noUdpArgs()
+            // Route every UDP packet through WhatsApp only when WhatsApp is the sole VPN-selected app.
+            // In a mixed TUN, keep other apps' UDP direct and use hostname-scoped WhatsApp rules.
+            val whatsappUdpAllTraffic = Settings.enabledIds(this) == setOf("whatsapp")
             if (!SingBoxRunner.startTcpUdpRouter(
                     this, socksPort, tcpProxyPort, engine, router, ::appendLog,
-                    serviceRoutes, whatsappUdpEnabled,
+                    serviceRoutes, whatsappUdpEnabled, whatsappUdpAllTraffic,
                 )) {
                 fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
                 return
