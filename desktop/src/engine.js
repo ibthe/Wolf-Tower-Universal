@@ -3,11 +3,12 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { buildGroups, enabledIds, supported, BASE, forName } = require('./profiles');
+const { buildGroups, enabledIds, supported, BASE, forName, serviceStrategyName } = require('./profiles');
 const { PacServer } = require('./pac');
-const { DohSocks } = require('./dohsocks');
+const { DohSocks, dohResolve, dohResolveWhatsApp } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
 const { Health } = require('./health');
+const { physicalInterface, physicalIPv4, physicalGateway, buildMacUtunSingBoxConfig, MacUtunSingBox, MacUtunController } = require('./macos-utun');
 
 const VIDEO_DOMAINS = ['googlevideo.com', 'c.youtube.com'];
 const { NativeEngineProcess, WinwsEngineProcess, effectiveDesktopEngine } = require('./native-engines');
@@ -17,9 +18,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * Отдельные маршруты сохраняют проверенные транспортные цепочки:
  * - YouTube video CDN: TLS-record + длинное SNI-разбиение;
- * - WhatsApp Web/media: OOB + длинное SNI-разбиение;
- * - WhatsApp chat: отдельная стратегия пользователя (Noise без SNI).
- * Не переносим стратегию чата на Web/CDN: это разные протоколы и точки отказа.
+ * - WhatsApp chat, Web и media: абсолютное TCP-смещение, работающее и без SNI;
+ *   UDP отдельно обслуживается транспортным маршрутизатором.
  */
 function buildRouteSpecs(selection) {
   const active = selection.filter((s) => s.strategy !== 'none');
@@ -37,18 +37,20 @@ function buildRouteSpecs(selection) {
       routes.push({
         name: 'WhatsApp chat (selected strategy)',
         domains: ['g.whatsapp.net', 's.whatsapp.net'],
-        strategy: whatsapp.strategy,
+        strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
       });
     }
     routes.push({
-      name: 'WhatsApp Web (chain-oob)',
+      name: 'WhatsApp Web (selected strategy)',
       domains: ['whatsapp.com', 'wa.me'],
-      strategy: 'chain-oob',
+      strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
+      maxAttempts: 8,
     });
     routes.push({
-      name: 'WhatsApp media/CDN (chain-oob)',
+      name: 'WhatsApp media/CDN (selected strategy)',
       domains: ['whatsapp.net'],
-      strategy: 'chain-oob',
+      strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
+      maxAttempts: 8,
     });
   }
   return routes;
@@ -92,9 +94,10 @@ function canConnect(port) {
 
 /** Один процесс ByeDPI (SOCKS5 на localhost). */
 class ByeDpi extends EventEmitter {
-  constructor(bin) {
+  constructor(bin, env = {}) {
     super();
     this.bin = bin;
+    this.env = env;
     this.proc = null;
     this.exited = true;
     this.exitCode = null;
@@ -131,7 +134,7 @@ class ByeDpi extends EventEmitter {
     this.emit('log', `Запуск ByeDPI на порту ${port}: ${args.join(' ')}`);
     let proc;
     try {
-      proc = spawn(this.bin, ['-i', '127.0.0.1', '-p', String(port), ...args], { windowsHide: true });
+      proc = spawn(this.bin, ['-i', '127.0.0.1', '-p', String(port), ...args], { windowsHide: true, env: { ...process.env, ...this.env } });
     } catch (e) {
       this.lastError = e.message;
       this.emit('log', `Ошибка запуска: ${e.message}`);
@@ -215,13 +218,14 @@ class ByeDpi extends EventEmitter {
 
 /** Защита: ByeDPI + PAC-сервер + системная автонастройка прокси. */
 class Engine extends EventEmitter {
-  constructor({ resourcesDir, store, config }) {
+  constructor({ resourcesDir, store, config, userDataPath }) {
     super();
     this.resourcesDir = resourcesDir;
     this.defaultEngine = effectiveDesktopEngine(store, resourcesDir);
     this.bin = binaryPath(resourcesDir);
     this.store = store;
     this.config = config;
+    this.userDataPath = userDataPath || require('os').tmpdir();
     this.pac = new PacServer();
     this.bye = null;
     this.front = null; // SOCKS5-переходник с DNS-over-HTTPS перед ByeDPI
@@ -230,6 +234,9 @@ class Engine extends EventEmitter {
     this.socksPort = 0;
     this.nativeProc = null;
     this.winwsProc = null;
+    this.macTun = null;
+    this.macSingBox = null;
+    this.byedpiEnv = {};
     this.spec = null; // параметры запуска ByeDPI и маршрутов (для перезапуска на тех же портах)
     this.restarting = false;
     this.crashes = [];
@@ -271,6 +278,7 @@ class Engine extends EventEmitter {
       return false;
     }
     const engineMode = effectiveDesktopEngine(this.store, this.resourcesDir);
+    if (engineMode === 'macos-utun') return this.startMacUtun(sel);
     if (engineMode !== 'byedpi') {
       const activeSelection = sel.map((s) => ({ ...s, strategy: 'active' }));
       this.log('Движок: ' + engineMode + '; сервисы: ' + activeSelection.map((s) => s.profile.name).join(', '));
@@ -301,6 +309,17 @@ class Engine extends EventEmitter {
     return groups;
   }
 
+  /** Применяет текущую версию PAC в системе и проверяет результат. */
+  async applyPacSettings() {
+    let state = await sysproxy.check(this.pac.url);
+    if (!state.ok) {
+      await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
+      state = await sysproxy.check(this.pac.url);
+    }
+    if (!state.ok) throw new Error('система не приняла настройку прокси (' + state.detail + ')');
+    this.log('Системный прокси: PAC ' + this.pac.url + ' активен');
+  }
+
   async startByedpi(sel) {
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
@@ -323,6 +342,7 @@ class Engine extends EventEmitter {
         args: [...BASE, ...forName(r.strategy)],
         // Видеоузлы YouTube: если свой путь молчит, пробуем основной ByeDPI, затем напрямую. Остальным только напрямую.
         fallback: r.domains.includes('googlevideo.com') ? ['main', 'direct'] : ['direct'],
+        maxAttempts: r.maxAttempts,
         port: 0,
       })),
     };
@@ -352,15 +372,8 @@ class Engine extends EventEmitter {
         if (n <= 3) this.log(`PAC запрошен системой или браузером (${n}-й раз)`);
       };
       this.pac.updateGroups(this.pacGroups(sel, front.ports));
-      // Ставим PAC не по флагу, а по факту: порт PAC-сервера меняется при каждом запуске программы, а настройки
-      // системы могли остаться от прошлого сеанса или быть не применены (отменён запрос пароля).
-      let state = await sysproxy.check(this.pac.url);
-      if (!state.ok) {
-        await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
-        state = await sysproxy.check(this.pac.url);
-      }
-      if (!state.ok) throw new Error('система не приняла настройку прокси (' + state.detail + ')');
-      this.log('Системный прокси: PAC ' + this.pac.url + ' активен');
+      // Проверяем фактический URL в настройках ОС: после остановки/перезапуска версия PAC меняется.
+      await this.applyPacSettings();
     } catch (e) {
       this.log('Не удалось настроить системный прокси: ' + e.message);
       this.pac.update([], 0);
@@ -379,15 +392,167 @@ class Engine extends EventEmitter {
     return true;
   }
 
+  /**
+   * Полный macOS transport: system routes -> utun/Hev -> sing-box.
+   * TCP -> per-service ByeDPI SOCKS; UDP -> sing-box direct bound to the physical uplink.
+   * WhatsApp is the fallback TCP strategy so non-SNI Noise sessions remain covered.
+   */
+  async startMacUtun(selection) {
+    if (process.platform !== 'darwin') {
+      this.log('macOS utun доступен только на macOS');
+      return false;
+    }
+    const active = selection.filter((s) => s.strategy !== 'none');
+    if (!active.length) {
+      this.log('Для utun включите хотя бы один сервис');
+      return false;
+    }
+    this.macosUtunStarting = true;
+    try {
+      // Remove our stale PAC before installing a system-wide TUN route; preserve the user's original proxy settings.
+      if (this.store.get('sysproxyInstalled', false)) {
+        await sysproxy.restore(this.store, (m) => this.log(m));
+      }
+      const physicalIf = physicalInterface();
+      const physicalIp = physicalIPv4(physicalIf);
+      const physicalGw = physicalGateway();
+      this.log('Физический интерфейс для обхода туннеля: ' + physicalIf + ' (' + physicalIp + '), gateway=' + physicalGw);
+      this.byedpiEnv = { WT_BIND_INTERFACE: physicalIf };
+      const fallback = active.find((s) => s.profile.id === 'whatsapp') || active[0];
+      const base = BASE.filter((x) => x !== '-X'); // сохраняем IPv6 в полном TUN-режиме
+      const preferred = this.store.get('socksPort', 18080);
+      const port = (await canListen(preferred)) ? preferred : await freePort();
+      const extras = [];
+      // Video CDN gets its own proven TCP strategy and must precede the generic YouTube domain rule.
+      if (active.some((s) => s.profile.id === 'youtube')) {
+        extras.push({
+          id: 'youtube-video',
+          name: 'YouTube video CDN (chain-tlsrec)',
+          domains: ['googlevideo.com', 'c.youtube.com'],
+          args: [...base, ...forName('chain-tlsrec')],
+          fallback: ['main'],
+          port: 0,
+        });
+      }
+      for (const service of active) {
+        if (service === fallback) continue;
+        extras.push({
+          id: service.profile.id,
+          name: service.profile.name,
+          domains: service.profile.domains.map((x) => x.toLowerCase()),
+          args: [...base, ...buildGroups([service])],
+          fallback: ['main'],
+          port: 0,
+        });
+      }
+      this.spec = {
+        sel: active,
+        port,
+        args: [...base, ...buildGroups([fallback])],
+        extras,
+      };
+      if (!(await this.launchByedpi())) throw new Error('Не удалось запустить ByeDPI');
+      // Hev's mapped DNS preserves the hostname. Resolve it via fixed-IP DoH endpoints
+      // bound to the physical address; never fall back to system DNS (which points at mapdns).
+      this.front = new DohSocks({
+        upstreamPort: this.spec.port,
+        routes: this.spec.extras.map((e) => ({
+          name: e.name,
+          domains: e.domains,
+          port: e.port,
+          fallback: e.fallback || ['main'],
+        })),
+        listeners: ['main'],
+        log: (m) => this.log(m),
+        doh: (name) => dohResolve(name, 3000, 250, physicalIp, 'A'),
+        dohWhatsApp: (name) => dohResolveWhatsApp(name, 3000, 700, physicalIp, 'A'),
+        doh6: (name) => dohResolve(name, 3000, 250, physicalIp, 'AAAA'),
+        ipv6Upstream: true,
+        lookup: async () => { throw new Error('system DNS disabled in full utun mode to prevent mapdns recursion'); },
+        directFallback: false,
+        known: this.store.get('knownGoodIps', {}),
+        onKnown: (ips) => this.store.set('knownGoodIps', ips),
+      });
+      await this.front.start();
+      this.socksPort = this.front.port;
+      const singboxPort = await freePort();
+      const singboxConfig = buildMacUtunSingBoxConfig({
+        inboundPort: singboxPort,
+        physicalIf,
+        tcpProxyPort: this.front.port,
+        youtubeEnabled: active.some((s) => s.profile.id === 'youtube'),
+      });
+      this.macSingBox = new MacUtunSingBox({
+        resourcesDir: this.resourcesDir,
+        config: singboxConfig,
+        log: (m) => this.log(m),
+      });
+      await this.macSingBox.start();
+      const pids = [
+        this.bye && this.bye.proc && this.bye.proc.pid,
+        ...this.extra.map((x) => x.proc && x.proc.pid),
+        this.macSingBox.proc && this.macSingBox.proc.pid,
+      ].filter((x) => Number.isInteger(x) && x > 1);
+      this.macTun = new MacUtunController({
+        resourcesDir: this.resourcesDir,
+        userDataPath: this.userDataPath,
+        physicalIf,
+        physicalIp,
+        physicalGateway: physicalGw,
+        log: (m) => this.log(m),
+        onFailure: (reason) => {
+          if (!this.running || this.restarting) return;
+          this.log('Авария utun: ' + reason + '; выключаю транспорт и восстанавливаю сеть');
+          this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка аварийной остановки utun: ' + e.message));
+        },
+      });
+      await this.macTun.start({ socksPort: this.macSingBox.port, pids, physicalIf, physicalGateway: physicalGw });
+      this.socksPort = this.macSingBox.port;
+      this.running = true;
+      this.macosUtunStarting = false;
+      const onExit = (what) => {
+        if (!this.running || this.restarting) return;
+        this.log(what + ' завершился во время работы utun; выполняю безопасное выключение');
+        this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка остановки utun: ' + e.message));
+      };
+      if (this.macSingBox.proc) this.macSingBox.proc.once('exit', () => onExit('sing-box'));
+      this.log('Защита включена: utun -> sing-box; TCP -> ByeDPI; UDP -> физический интерфейс ' + physicalIf);
+      this.log('WhatsApp без SNI использует основной TCP-маршрут; YouTube QUIC/UDP 443 отклоняется для TCP fallback.');
+      this.emit('changed');
+      return true;
+    } catch (e) {
+      this.log('Не удалось включить macOS utun: ' + e.message);
+      if (this.macTun) {
+        await this.macTun.stop().catch((x) => this.log('Rollback маршрутов: ' + x.message));
+        this.macTun = null;
+      }
+      if (this.macSingBox) {
+        await this.macSingBox.stop().catch(() => {});
+        this.macSingBox = null;
+      }
+      await this.stopFront();
+      await this.stopExtras();
+      if (this.bye) {
+        await this.bye.stop().catch(() => {});
+        this.bye = null;
+      }
+      this.byedpiEnv = {};
+      this.macosUtunStarting = false;
+      this.spec = null;
+      this.running = false;
+      return false;
+    }
+  }
+
   /** Запускает основной ByeDPI и отдельные ByeDPI маршрутов по this.spec. true, если все поднялись. */
   async launchByedpi() {
     const spec = this.spec;
-    const bye = new ByeDpi(this.bin);
+    const bye = new ByeDpi(this.bin, this.byedpiEnv);
     bye.on('log', (l) => this.log('byedpi: ' + l));
     if (!(await bye.start(spec.port, spec.args))) return false;
     this.bye = bye;
     for (const e of spec.extras) {
-      const extra = new ByeDpi(this.bin);
+      const extra = new ByeDpi(this.bin, this.byedpiEnv);
       extra.on('log', (l) => this.log(`byedpi (${e.name}): ` + l));
       const dport = e.port && (await canListen(e.port)) ? e.port : await freePort();
       if (!(await extra.start(dport, e.args))) {
@@ -401,6 +566,12 @@ class Engine extends EventEmitter {
       this.extra.push(extra);
     }
     const onExit = (what) => () => {
+      if (this.macosUtunStarting || this.macTun) {
+        if (!this.running || this.restarting) return;
+        this.log(what + ' завершился во время работы utun; выполняю безопасное выключение');
+        this.stop().then(() => this.emit('changed')).catch((e) => this.log('Ошибка остановки utun: ' + e.message));
+        return;
+      }
       if (this.restarting || !this.running || this.bye !== bye) return;
       this.onUnexpectedExit(what);
     };
@@ -417,6 +588,7 @@ class Engine extends EventEmitter {
       routes: spec.extras.map((e) => ({ name: e.name, domains: e.domains, port: e.port, fallback: e.fallback })),
       listeners: this.listenerLabels(spec.sel),
       log: (m) => this.log(m),
+      dohWhatsApp: dohResolveWhatsApp,
       known: this.store.get('knownGoodIps', {}),
       onKnown: (ips) => this.store.set('knownGoodIps', ips),
     });
@@ -469,9 +641,14 @@ class Engine extends EventEmitter {
         this.log('Локальные SOCKS-порты сохранены; ByeDPI восстановлен за переходником');
       } else {
         const front = await this.launchFront(prev);
-        if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
+        const samePorts = Object.keys(prev).length === Object.keys(front.ports).length &&
+          Object.entries(front.ports).every(([label, port]) => prev[label] === port);
+        if (!samePorts) {
           this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
-          this.log('Порты переходника изменились, PAC обновлён');
+          // Одного обновления содержимого локального PAC недостаточно: ОС могла закэшировать старый URL.
+          // Переустанавливаем новую версию URL после смены SOCKS-портов.
+          await this.applyPacSettings();
+          this.log('Порты переходника изменились, системный PAC обновлён');
         }
       }
       this.log('Конвейер перезапущен');
@@ -495,6 +672,17 @@ class Engine extends EventEmitter {
     this.running = false;
     this.health.stop();
     this.pac.update([], 0);
+    if (this.macTun) {
+      const tunnel = this.macTun;
+      this.macTun = null;
+      await tunnel.stop().catch((e) => this.log('Ошибка восстановления маршрутов utun: ' + e.message));
+    }
+    if (this.macSingBox) {
+      const sb = this.macSingBox;
+      this.macSingBox = null;
+      await sb.stop().catch(() => {});
+    }
+    this.byedpiEnv = {};
     await this.stopFront();
     await this.stopExtras();
     if (this.bye) {

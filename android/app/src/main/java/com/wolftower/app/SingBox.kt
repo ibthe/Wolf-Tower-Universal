@@ -56,6 +56,56 @@ data class WarpAccount(
 }
 
 /** Конфигурации sing-box: локальный SOCKS5 (mixed) на 127.0.0.1, дальше прямой выход с фрагментацией TLS или WARP. */
+internal data class SingBoxTransportRule(
+    val domainSuffix: List<String> = emptyList(),
+    val network: String? = null,
+    val port: Int? = null,
+    val action: String,
+    val outbound: String? = null,
+)
+
+/** Pure routing policy shared by config generation and unit tests (no Android org.json dependency). */
+internal fun buildSingBoxTransportRules(
+    udpTag: String,
+    quicBlockedDomains: List<String>,
+    serviceRoutes: List<Triple<String, List<String>, Int>>,
+    whatsappUdpEnabled: Boolean = true,
+    whatsappUdpAllTraffic: Boolean = false,
+): List<SingBoxTransportRule> = buildList {
+    // Inspect TLS/QUIC metadata before domain-based routing; mapped-DNS names remain available as a second source.
+    add(SingBoxTransportRule(action = "sniff"))
+    for ((id, domains, _) in serviceRoutes) {
+        if (domains.isNotEmpty()) add(SingBoxTransportRule(
+            domainSuffix = domains.distinct(),
+            network = "tcp",
+            action = "route",
+            outbound = "tcp-proxy-$id",
+        ))
+    }
+    if (quicBlockedDomains.isNotEmpty()) add(SingBoxTransportRule(
+        domainSuffix = quicBlockedDomains.distinct(),
+        network = "udp",
+        port = 443,
+        action = "reject",
+    ))
+    if (whatsappUdpEnabled) {
+        val whatsapp = serviceRoutes.firstOrNull { it.first == "whatsapp" }
+        if (whatsapp != null) {
+            // Only the caller knows whether other enabled apps also enter this TUN.
+            // Never infer that from serviceRoutes: a selected profile may use strategy "none".
+            val allUdp = whatsappUdpAllTraffic
+            add(SingBoxTransportRule(
+                domainSuffix = if (allUdp) emptyList() else whatsapp.second.distinct(),
+                network = "udp",
+                action = "route",
+                outbound = "tcp-proxy-whatsapp",
+            ))
+        }
+    }
+    add(SingBoxTransportRule(network = "tcp", action = "route", outbound = "tcp-proxy"))
+    add(SingBoxTransportRule(network = "udp", action = "route", outbound = udpTag))
+}
+
 object SingBoxConfig {
     /** DNS uses the WARP endpoint only when UDP is routed through WARP; direct UDP needs no explicit detour. */
     internal fun dnsDetourForUdp(udpViaWarp: Boolean): String? = if (udpViaWarp) "udp-warp" else null
@@ -97,7 +147,8 @@ object SingBoxConfig {
 
     /**
      * UDP-aware gateway for the Android TUN adapter.
-     * TCP is explicitly detoured to the local ByeDPI/tpws SOCKS listener; UDP never enters that TCP-only proxy.
+     * TCP uses the local ByeDPI/tpws SOCKS listener. UDP defaults to direct/WARP, with an
+     * explicit WhatsApp exception: its dedicated ByeDPI SOCKS listener also accepts UDP ASSOCIATE.
      */
     fun tcpUdpRouter(
         inboundPort: Int,
@@ -107,6 +158,8 @@ object SingBoxConfig {
         warpAccount: WarpAccount?,
         quicBlockedDomains: List<String>,
         serviceRoutes: List<Triple<String, List<String>, Int>> = emptyList(),
+        whatsappUdpEnabled: Boolean = true,
+        whatsappUdpAllTraffic: Boolean = false,
     ): JSONObject {
         val tcpOutbound = obj(
             "type" to "socks",
@@ -139,24 +192,17 @@ object SingBoxConfig {
             udpTag = "udp-warp"
         }
         val rules = JSONArray()
-        for ((id, domains, _) in serviceRoutes) {
-            if (domains.isNotEmpty()) rules.put(obj(
-                "domain_suffix" to JSONArray(domains.distinct()),
-                "network" to "tcp",
-                "action" to "route",
-                "outbound" to "tcp-proxy-$id",
-            ))
+        for (rule in buildSingBoxTransportRules(
+            udpTag, quicBlockedDomains, serviceRoutes, whatsappUdpEnabled, whatsappUdpAllTraffic,
+        )) {
+            val json = JSONObject()
+            if (rule.domainSuffix.isNotEmpty()) json.put("domain_suffix", JSONArray(rule.domainSuffix))
+            rule.network?.let { json.put("network", it) }
+            rule.port?.let { json.put("port", it) }
+            json.put("action", rule.action)
+            rule.outbound?.let { json.put("outbound", it) }
+            rules.put(json)
         }
-        if (quicBlockedDomains.isNotEmpty()) {
-            rules.put(obj(
-                "domain_suffix" to JSONArray(quicBlockedDomains.distinct()),
-                "network" to "udp",
-                "port" to 443,
-                "action" to "reject",
-            ))
-        }
-        rules.put(obj("network" to "tcp", "action" to "route", "outbound" to "tcp-proxy"))
-        rules.put(obj("network" to "udp", "action" to "route", "outbound" to udpTag))
         return obj(
             "log" to log(),
             "dns" to dns(dnsChoice, dnsDetourForUdp(udpViaWarp)),
@@ -294,6 +340,8 @@ object SingBoxRunner {
         proc: LocalProcess,
         onLog: (String) -> Unit,
         serviceRoutes: List<Triple<String, List<String>, Int>> = emptyList(),
+        whatsappUdpEnabled: Boolean = true,
+        whatsappUdpAllTraffic: Boolean = false,
     ): Boolean {
         val bin = NativeBin.file(ctx, NativeBin.SINGBOX)
         if (!bin.isFile) {
@@ -319,7 +367,10 @@ object SingBoxRunner {
         val udpKind = if (warp) OutboundKind.SINGBOX_WARP else OutboundKind.SINGBOX_DIRECT
         val plan = TransportPlan.androidTcpUdp(tcpKind, udpKind, OutboundKind.SINGBOX_DIRECT, blockQuicForAll)
         plan.validate().forEach { onLog("Transport plan error: $it") }
-        val cfg = SingBoxConfig.tcpUdpRouter(inboundPort, tcpProxyPort, dns, warp, account, blocked, serviceRoutes)
+        val cfg = SingBoxConfig.tcpUdpRouter(
+            inboundPort, tcpProxyPort, dns, warp, account, blocked, serviceRoutes,
+            whatsappUdpEnabled, whatsappUdpAllTraffic,
+        )
         val dir = File(ctx.filesDir, "singbox-router").apply { mkdirs() }
         val file = File(dir, "config.json")
         file.writeText(cfg.toString(2))
@@ -332,7 +383,10 @@ object SingBoxRunner {
                 onLog("sing-box router config rejected: ${output.trim().take(500)}")
                 return false
             }
-            onLog("sing-box router: TCP -> ${tcpEngine.uppercase()} SOCKS :$tcpProxyPort; UDP -> ${if (warp) "WARP" else "direct"}; DNS=$dns")
+            val whatsappUdpRoute = whatsappUdpEnabled && serviceRoutes.any { it.first == "whatsapp" }
+            val udpSummary = if (warp) "WARP" else "direct"
+            val whatsappUdpSummary = if (whatsappUdpRoute) "; WhatsApp UDP -> ByeDPI SOCKS" else ""
+            onLog("sing-box router: TCP -> ${tcpEngine.uppercase()} SOCKS :$tcpProxyPort; UDP -> $udpSummary$whatsappUdpSummary; DNS=$dns")
             proc.start(listOf(bin.path, "run", "-c", file.path, "-D", dir.path), inboundPort, onLog, 8000)
         } catch (e: Exception) {
             onLog("sing-box router startup failed: ${e.message}")

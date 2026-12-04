@@ -16,8 +16,10 @@ const { License } = require('../src/license');
 const { probeHost, measureHost } = require('../src/probe');
 const { chooseBest } = require('../src/autoprobe');
 const { Engine, ByeDpi, freePort, buildRouteSpecs } = require('../src/engine');
+const sysproxy = require('../src/sysproxy');
 const autoprobeMod = require('../src/autoprobe');
-const { DohSocks, parseDohAnswer, resolve4, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
+const { buildMacUtunSingBoxConfig, buildHevConfig } = require('../src/macos-utun');
+const { DohSocks, parseDohAnswer, resolve4, resolve6, raceConnect, candidateIps, _test: dohHealth } = require('../src/dohsocks');
 const { buildSingBoxConfig, buildTpwsArgs, buildWinwsArgs, uniqueDomains, hasWinwsSupport, defaultDesktopEngine, effectiveDesktopEngine } = require('../src/native-engines');
 
 let passed = 0;
@@ -38,6 +40,111 @@ const root = path.join(__dirname, '..', '..');
 const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
 
 (async () => {
+  await test('DoH parser and resolver support AAAA records for full IPv6 tunnel', async () => {
+    dohHealth.resetMemory();
+    const parsed = parseDohAnswer({
+      Status: 0,
+      Answer: [{ type: 28, data: '2001:db8::1234', TTL: 120 }],
+    }, 6);
+    assert.deepStrictEqual(parsed.ips, ['2001:db8::1234']);
+    const resolved = await resolve6(
+      'ipv6-test.example',
+      async () => ({ ips: ['2001:db8::1234'], ttl: 120 }),
+      async () => { throw new Error('system DNS must not be used'); },
+    );
+    assert.deepStrictEqual(resolved, ['2001:db8::1234']);
+    const pacIps = await candidateIps('pac-ipv4.example', async () => ({ ips: ['192.0.2.10'], ttl: 60 }));
+    assert.deepStrictEqual(pacIps, ['192.0.2.10'], 'PAC mode must not add AAAA addresses to IPv4-only ByeDPI');
+    const utunIps = await candidateIps('utun-ipv6.example', async () => ({ ips: ['192.0.2.11'], ttl: 60 }), async () => { throw new Error('system DNS disabled'); }, async () => ({ ips: ['2001:db8::11'], ttl: 60 }));
+    assert.deepStrictEqual(utunIps, ['192.0.2.11', '2001:db8::11'], 'full utun mode explicitly enables AAAA');
+    assert.strictEqual(dohHealth.ipv6ToBuffer('2001:db8::1234').toString('hex'), '20010db8000000000000000000001234');
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'main', port: 18080 }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60']);
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'main', port: 18080, ipv6: true }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60', '2a03:2880:f213:c3::167']);
+    assert.deepStrictEqual(dohHealth.ipsForPath({ id: 'direct', direct: true }, ['157.240.205.60', '2a03:2880:f213:c3::167']), ['157.240.205.60', '2a03:2880:f213:c3::167']);
+    dohHealth.resetMemory();
+  });
+
+  await test('WhatsApp refreshes only its own DNS hostname and never borrows generic Meta IPs', async () => {
+    dohHealth.resetMemory();
+    let whatsappQueries = 0;
+    const fakeDoh = async (host) => {
+      if (host === 'web.whatsapp.com') {
+        whatsappQueries++;
+        return { ips: [whatsappQueries === 1 ? '157.240.205.60' : '157.240.205.61'], ttl: 600 };
+      }
+      if (host === 'graph.facebook.com') return { ips: ['157.240.205.82'], ttl: 600 };
+      if (host === 'www.facebook.com' || host === 'static.xx.fbcdn.net' || host === 'connect.facebook.net') {
+        return { ips: ['157.240.205.66'], ttl: 600 };
+      }
+      if (host === 'www.instagram.com') return { ips: ['157.240.205.79'], ttl: 600 };
+      if (host === 'i.instagram.com') return { ips: ['157.240.205.80'], ttl: 600 };
+      if (host === 'graph.instagram.com') return { ips: ['157.240.205.81'], ttl: 600 };
+      throw new Error('unexpected DNS hostname: ' + host);
+    };
+    const lookup = async () => { throw new Error('system DNS must not be used'); };
+    const first = await candidateIps('web.whatsapp.com', fakeDoh, lookup);
+    assert.deepStrictEqual(first, ['157.240.205.60'], 'WhatsApp candidates must come only from its exact DNS hostname');
+    const refreshed = await candidateIps('web.whatsapp.com', fakeDoh, lookup, null, { freshDns: true });
+    assert.deepStrictEqual(refreshed, ['157.240.205.61'], 'freshDns must bypass the still-live DNS cache');
+    assert.strictEqual(whatsappQueries, 2, 'fresh retry must perform another DNS lookup');
+
+    dohHealth.resetMemory();
+    const instagram = await candidateIps('www.instagram.com', fakeDoh, lookup);
+    assert(instagram.includes('157.240.205.79'), 'Instagram own hostname DNS remains active');
+    assert(instagram.includes('157.240.205.80'), 'Instagram sibling discovery remains active');
+    assert(instagram.includes('157.240.205.81'), 'Instagram sibling discovery remains unchanged');
+    assert(!instagram.includes('157.240.205.66'), 'Instagram must not absorb generic Facebook fixtures');
+    dohHealth.resetMemory();
+  });
+
+  await test('macOS utun config sends TCP through ByeDPI and UDP through physical uplink', () => {
+    const cfg = buildMacUtunSingBoxConfig({
+      inboundPort: 10808,
+      tcpProxyPort: 18080,
+      physicalIf: 'en0',
+      youtubeEnabled: true,
+    });
+    assert.strictEqual(cfg.inbounds[0].listen_port, 10808);
+    assert.strictEqual(cfg.outbounds.find((x) => x.tag === 'tcp-proxy').server_port, 18080);
+    assert.strictEqual(cfg.outbounds.find((x) => x.tag === 'udp-direct').bind_interface, 'en0');
+    assert.strictEqual(cfg.dns.final, 'physical-doh');
+    assert.strictEqual(cfg.dns.servers[0].server, '1.1.1.1');
+    assert.strictEqual(cfg.dns.servers[0].tls.server_name, 'cloudflare-dns.com');
+    assert.strictEqual(cfg.dns.servers[0].bind_interface, 'en0');
+    assert.strictEqual(cfg.route.rules[0].action, 'sniff');
+    assert.ok(cfg.route.rules.some((x) => x.domain_suffix?.includes('googlevideo.com') && x.network === 'udp' && x.port === 443 && x.action === 'reject'));
+    assert.strictEqual(cfg.route.rules.at(-2).outbound, 'tcp-proxy');
+    assert.strictEqual(cfg.route.rules.at(-1).outbound, 'udp-direct');
+  });
+
+  await test('macOS utun supervisor script has valid shell syntax', () => {
+    if (process.platform === 'win32') return;
+    execFileSync('bash', ['-n', path.join(root, 'tools', 'native', 'macos-utun-supervisor.sh')]);
+  });
+
+  await test('sing-box validates the generated macOS utun config on Apple Silicon CI', () => {
+    if (process.platform !== 'darwin') return;
+    const bin = path.join(root, 'desktop', 'resources', 'bin', 'darwin', 'sing-box');
+    if (!fs.existsSync(bin)) return;
+    const cfg = buildMacUtunSingBoxConfig({
+      inboundPort: 10808,
+      tcpProxyPort: 18080,
+      physicalIf: 'en0',
+      youtubeEnabled: true,
+    });
+    const file = path.join(tmp, 'macos-utun-singbox.json');
+    fs.writeFileSync(file, JSON.stringify(cfg));
+    execFileSync(bin, ['check', '-c', file], { stdio: 'pipe' });
+  });
+
+  await test('macOS Hev config enables UDP relay and mapped DNS', () => {
+    const cfg = buildHevConfig({ socksPort: 10808 });
+    assert.ok(cfg.includes('  name: utun0'));
+    assert.ok(cfg.includes("  udp: 'udp'"));
+    assert.ok(cfg.includes('  network: 100.64.0.0'));
+    assert.ok(cfg.includes('  port: 10808'));
+  });
+
   await test('профили и стратегии загружаются, по умолчанию split+disorder', () => {
     assert.deepStrictEqual(config.profiles.map((p) => p.id), ['youtube', 'instagram', 'whatsapp']);
     assert.strictEqual(config.defaultStrategy, 'split+disorder');
@@ -214,24 +321,29 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     ]);
     assert.deepStrictEqual(routes, [
       { name: 'YouTube video CDN (chain-tlsrec)', domains: ['googlevideo.com', 'c.youtube.com'], strategy: 'chain-tlsrec' },
-      { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder+udp' },
-      { name: 'WhatsApp Web (chain-oob)', domains: ['whatsapp.com', 'wa.me'], strategy: 'chain-oob' },
-      { name: 'WhatsApp media/CDN (chain-oob)', domains: ['whatsapp.net'], strategy: 'chain-oob' },
+      { name: 'WhatsApp chat (selected strategy)', domains: ['g.whatsapp.net', 's.whatsapp.net'], strategy: 'disorder0' },
+      { name: 'WhatsApp Web (selected strategy)', domains: ['whatsapp.com', 'wa.me'], strategy: 'disorder0', maxAttempts: 8 },
+      { name: 'WhatsApp media/CDN (selected strategy)', domains: ['whatsapp.net'], strategy: 'disorder0', maxAttempts: 8 },
     ]);
     const youtubeOnly = buildRouteSpecs([{ profile: yt, strategy: 'chain-oob' }]);
     assert.deepStrictEqual(youtubeOnly.map((r) => r.domains), [['googlevideo.com', 'c.youtube.com']]);
     assert.deepStrictEqual(buildRouteSpecs([{ profile: ig, strategy: 'chain-oob' }]), []);
-    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['chain-oob', 'chain-oob']);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: 'disorder0' }]).map((r) => r.strategy), ['disorder0', 'disorder0']);
+    assert.deepStrictEqual(buildRouteSpecs([{ profile: wa, strategy: config.defaultStrategy }]).map((r) => r.strategy), ['chain', 'chain'],
+      'the default TLS-only strategy must not be sent to WhatsApp Web/media routes');
     const router = new DohSocks({ directFallback: false, upstreamPort: 1, routes: routes.map((r, i) => ({ ...r, port: 1000 + i })) });
     assert.strictEqual(router.routeFor('rr2---sn.googlevideo.com').name, 'YouTube video CDN (chain-tlsrec)');
-    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (chain-oob)');
+    assert.strictEqual(router.routeFor('web.whatsapp.com').name, 'WhatsApp Web (selected strategy)');
     assert.strictEqual(router.routeFor('g.whatsapp.net').name, 'WhatsApp chat (selected strategy)');
-    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (chain-oob)');
+    assert.strictEqual(router.routeFor('mmg.whatsapp.net').name, 'WhatsApp media/CDN (selected strategy)');
     assert.strictEqual(router.routeFor('www.instagram.com'), null);
   });
 
   await test('одна и та же disorder+udp превращается в разные цепочки для разных сервисов', () => {
-    assert.deepStrictEqual(forService('whatsapp', 'disorder+udp'), ['-d1+s', '-a1']);
+    assert.deepStrictEqual(forService('whatsapp', 'disorder+udp'), ['-d1']);
+    assert.deepStrictEqual(forService('whatsapp', 'split+disorder'), forName('chain'));
+    assert.deepStrictEqual(forService('whatsapp', 'split+udp'), ['-s1']);
+    assert.deepStrictEqual(forService('whatsapp', 'chain+udp'), forName('chain'));
     assert.deepStrictEqual(forService('youtube', 'disorder+udp'), forName('chain-tlsrec'));
     assert.deepStrictEqual(forService('instagram', 'disorder+udp'), forName('chain-mix2'));
     const [yt, ig, wa] = config.profiles;
@@ -240,12 +352,17 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       { profile: ig, strategy: 'disorder+udp' },
       { profile: wa, strategy: 'disorder+udp' },
     ]);
-    assert(args.includes('-a1'), 'UDP-параметр остаётся в профиле WhatsApp');
+    assert(!args.includes('-a1'), 'WhatsApp ByeDPI TCP worker must not receive a UDP spoof flag; sing-box owns UDP');
     const ytStart = args.findIndex((x) => x.startsWith(':youtube.com '));
     const igStart = args.findIndex((x) => x.startsWith(':instagram.com '));
     assert(ytStart >= 0 && igStart >= 0);
     assert.deepStrictEqual(args.slice(ytStart + 1, args.indexOf('--auto=none', ytStart)), forName('chain-tlsrec'));
     assert.deepStrictEqual(args.slice(igStart + 1, args.indexOf('--auto=none', igStart)), forName('chain-mix2'));
+    const waStart = args.findIndex((x) => x.startsWith(':whatsapp.com '));
+    assert(waStart >= 0);
+    assert.deepStrictEqual(args.slice(waStart + 1), forName('disorder0'));
+    assert.deepStrictEqual(forService('whatsapp', config.defaultStrategy), forName('chain'), 'default TLS-only strategy must become no-SNI-capable for WhatsApp');
+    assert.deepStrictEqual(buildGroups([{ profile: wa, strategy: config.defaultStrategy }]), forName('chain'), 'single-app WhatsApp must use the no-SNI chain without a host filter');
     assert.strictEqual(config.defaultStrategy, 'split+disorder');
   });
 
@@ -386,19 +503,35 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(empty.FindProxyForURL('http://youtube.com/', 'youtube.com'), 'DIRECT');
   });
 
-  await test('PAC-сервер отдаёт актуальный файл', async () => {
+  await test('PAC-сервер меняет URL при каждом обновлении маршрутов и отдаёт свежие SOCKS-порты', async () => {
     const s = new PacServer();
     await s.start();
     s.update(['youtube.com'], 1234);
-    const body = await new Promise((resolve) =>
-      http.get(s.url, (r) => {
+    const firstUrl = s.url;
+    const readPac = (url) => new Promise((resolve, reject) =>
+      http.get(url, (r) => {
         let d = '';
-        r.on('data', (c) => (d += c));
-        r.on('end', () => resolve({ d, type: r.headers['content-type'] }));
-      })
+        r.on('data', (chunk) => (d += chunk));
+        r.on('end', () => resolve({
+          body: d,
+          type: r.headers['content-type'],
+          cache: r.headers['cache-control'],
+        }));
+      }).on('error', reject)
     );
-    assert(body.d.includes('127.0.0.1:1234'));
-    assert.strictEqual(body.type, 'application/x-ns-proxy-autoconfig');
+    const first = await readPac(firstUrl);
+    assert(first.body.includes('127.0.0.1:1234'));
+    assert.strictEqual(first.type, 'application/x-ns-proxy-autoconfig');
+    assert.strictEqual(first.cache, 'no-store');
+
+    // Protection restart recreates SOCKS listeners on new ephemeral ports.
+    // The OS must see a different PAC URL and fetch the new routing table.
+    s.updateGroups([{ domains: ['whatsapp.com'], port: 5678 }]);
+    const secondUrl = s.url;
+    assert.notStrictEqual(secondUrl, firstUrl, 'PAC URL must be cache-busted after route update');
+    const second = await readPac(secondUrl);
+    assert(second.body.includes('127.0.0.1:5678'));
+    assert(!second.body.includes('127.0.0.1:1234'), 'stale SOCKS port must not survive in the new PAC');
     await s.stop();
   });
 
@@ -687,6 +820,16 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert(endpoints.filter((x) => x.authority === 'dns.google').length >= 2);
   });
 
+  await test('DoH: additional AdGuard resolvers are isolated to WhatsApp retries', () => {
+    const common = dohHealth.DOH_ENDPOINTS;
+    const whatsapp = dohHealth.WHATSAPP_DOH_ENDPOINTS;
+    assert.strictEqual(common.length, 4, 'Cloudflare/Google pool used by other services remains unchanged');
+    assert.strictEqual(whatsapp.length, 2);
+    assert.deepStrictEqual(whatsapp.map((x) => x.host), ['94.140.14.14', '94.140.15.15']);
+    assert(whatsapp.every((x) => x.servername === 'dns.adguard-dns.com'));
+    assert(whatsapp.every((x) => x.authority === 'dns.adguard-dns.com' && x.path === '/resolve'));
+  });
+
   await test('DNS: параллельные проверки одного домена используют один DoH-запрос', async () => {
     dohHealth.resetMemory();
     let calls = 0;
@@ -749,7 +892,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   // поддельный ByeDPI: на "закрытые" адреса не отвечает вообще (как блокировка по IP), на остальные отвечает эхом
-  const fakeSocksUpstream = async (blockedIps, seen) => {
+  const fakeSocksUpstream = async (blockedIps, seen, unreachableIps = []) => {
     const srv = net.createServer((s) => {
       s.on('error', () => {});
       s.once('data', () => {
@@ -758,6 +901,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
           const ip = [...d.subarray(4, 8)].join('.');
           seen.push(ip);
           if (blockedIps.includes(ip)) return; // молчим: соединение "висит"
+          if (unreachableIps.includes(ip)) return s.write(Buffer.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0])); // SOCKS host unreachable
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
           s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
         });
@@ -788,6 +932,65 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       c.on('error', reject);
       setTimeout(() => reject(new Error('таймаут теста')), 6000);
     });
+
+  await test('DNS-переходник: WhatsApp Web использует расширенный DoH-пул при повторе и перебирает только IP своего hostname', async () => {
+    dohHealth.resetMemory();
+    const seen = [];
+    const firstIp = '203.0.113.92';
+    const secondIp = '203.0.113.93';
+    let primaryQueries = 0;
+    let expandedQueries = 0;
+    const fake = await fakeSocksUpstream([], seen, [firstIp]);
+    const front = new DohSocks({
+      directFallback: false,
+      upstreamPort: fake.address().port,
+      staggerMs: 50,
+      connectTimeoutMs: 500,
+      firstByteMs: 500,
+      doh: async (name) => {
+        assert.strictEqual(name, 'web.whatsapp.com');
+        primaryQueries++;
+        return { ips: [firstIp], ttl: 60 };
+      },
+      dohWhatsApp: async (name) => {
+        assert.strictEqual(name, 'web.whatsapp.com');
+        expandedQueries++;
+        return { ips: [secondIp], ttl: 60 };
+      },
+      routes: [{
+        name: 'WhatsApp Web (selected strategy)',
+        domains: ['whatsapp.com'],
+        port: fake.address().port,
+        fallback: ['direct'],
+      }],
+    });
+    await front.start();
+    const answer = await viaFront(front, 'web.whatsapp.com');
+    await front.stop();
+    fake.close();
+    assert.strictEqual(answer, 'ok:hi');
+    assert.deepStrictEqual(seen, [firstIp, secondIp], 'the first IP must be followed by the expanded-pool IP');
+    assert.strictEqual(primaryQueries, 1);
+    assert.strictEqual(expandedQueries, 1);
+    dohHealth.resetMemory();
+  });
+
+  await test('DNS-переходник: SOCKS code 4 на первом WhatsApp IP не блокирует перебор следующего IP', async () => {
+    dohHealth.resetMemory();
+    const seen = [];
+    const firstIp = '203.0.113.90';
+    const secondIp = '203.0.113.91';
+    const fake = await fakeSocksUpstream([], seen, [firstIp]);
+    const winner = await raceConnect(fake.address().port, [firstIp, secondIp], 443, {
+      staggerMs: 20,
+      timeoutMs: 1000,
+    });
+    assert.strictEqual(winner.ip, secondIp);
+    assert.deepStrictEqual(seen, [firstIp, secondIp], 'after SOCKS code 4 the next DNS candidate must be attempted');
+    winner.up.destroy();
+    fake.close();
+    dohHealth.resetMemory();
+  });
 
   await test('DNS-переходник: закрытый провайдером адрес пропускается, берётся рабочий', async () => {
     dohHealth.resetMemory();
@@ -918,7 +1121,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   // поддельный ByeDPI: соединение с "молчащими" адресами принимает, но на запрос не отвечает (как обрыв после ClientHello)
-  const fakeSilentUpstream = async (silentIps, seen) => {
+  const fakeSilentUpstream = async (silentIps, seen, replyBytes = null) => {
     const srv = net.createServer((s) => {
       s.on('error', () => {});
       s.once('data', () => {
@@ -928,7 +1131,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
           seen.push(ip);
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
           if (silentIps.includes(ip)) return s.on('data', () => {}); // принимаем и молчим
-          s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
+          s.on('data', (x) => s.write(replyBytes || Buffer.concat([Buffer.from('ok:'), x])));
         });
       });
     });
@@ -1111,7 +1314,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const seenRoute = [];
     const seenMain = [];
     const routeSrv = await fakeSilentUpstream(['203.0.113.50'], seenRoute); // свой путь молчит на этом адресе
-    const mainSrv = await fakeSilentUpstream([], seenMain); // основной отвечает
+    // Имитация TLS Alert record: это ответ сервера на ClientHello, а не эхо запроса.
+    const mainSrv = await fakeSilentUpstream([], seenMain, Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28]));
     const logs = [];
     const front = new DohSocks({
       upstreamPort: mainSrv.address().port,
@@ -1127,13 +1331,17 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const t0 = Date.now();
     const a1 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
     const dt = Date.now() - t0;
-    assert.ok(a1.startsWith('ok:'), a1);
+    assert.ok(a1.startsWith('......('), 'резервный путь должен вернуть TLS Alert record, а не эхо: ' + JSON.stringify(a1));
     assert.ok(dt < 1400, 'ответ пришёл от запасного пути раньше таймаута молчащего: ' + dt);
     assert.strictEqual(front.counters.hedgeWins, 1);
+    const youtubeTrace = logs.find((line) => line.includes('YouTube TLS CDN rr4---sn-test.googlevideo.com')) || '';
+    assert.ok(youtubeTrace.includes('отменено после победы другого пути'), 'диагностика должна помечать незавершённый маршрут как отменённый после победы резерва: ' + youtubeTrace);
+    assert.ok(youtubeTrace.includes('TLS-ответ'), 'диагностика должна показывать ответивший резервный путь: ' + youtubeTrace);
+    assert.ok(youtubeTrace.includes('победитель'), 'диагностика должна фиксировать выбранный IP/путь: ' + youtubeTrace);
     // второй запрос к тому же узлу сразу идёт запомненным путём, без ожидания
     const t1 = Date.now();
     const a2 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
-    assert.ok(a2.startsWith('ok:') && Date.now() - t1 < 600, 'запомненный путь: ' + (Date.now() - t1));
+    assert.ok(a2.startsWith('......(') && Date.now() - t1 < 600, 'запомненный путь должен вернуть TLS Alert record: ' + JSON.stringify(a2));
     assert.strictEqual(dohHealth.pathGoodIp.get('203.0.113.50').id, 'main');
     await front.stop();
     routeSrv.close();
@@ -1457,6 +1665,100 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const report = eng.describeState().join('\n');
     assert.ok(report.includes('youtube:media:rr3.googlevideo.com: HTTP 403'), report);
     assert.ok(report.includes('whatsapp:web:web.whatsapp.com: TCP timeout'), report);
+  });
+
+  await test('движок: softRestart переустанавливает системный PAC URL, если новые SOCKS-порты отличаются', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart-pac'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    const originalCheck = sysproxy.check;
+    const originalInstall = sysproxy.install;
+    let installedUrl = '';
+    try {
+      await eng.pac.start();
+      eng.pac.updateGroups([{ domains: ['youtube.com'], port: 41001 }]);
+      const previousUrl = eng.pac.url;
+
+      sysproxy.check = async (url) => ({ ok: installedUrl === url, detail: installedUrl || 'устаревший PAC' });
+      sysproxy.install = async (url, _store, log) => {
+        installedUrl = url;
+        log('PAC URL обновлён тестом');
+      };
+
+      eng.running = true;
+      eng.spec = {
+        sel: [{ profile: { id: 'youtube', domains: ['youtube.com'] }, strategy: 'chain' }],
+        port: 18080,
+        extras: [],
+      };
+      eng.front = {
+        ports: { youtube: 41001 },
+        port: 41001,
+        servers: new Map([['youtube', { listening: false }]]),
+      };
+      eng.bye = { stop: async () => {} };
+      eng.extra = [];
+      eng.stopFront = async () => { eng.front = null; };
+      eng.stopExtras = async () => { eng.extra = []; };
+      eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+      eng.launchFront = async () => {
+        const front = { ports: { youtube: 42001 }, port: 42001 };
+        eng.front = front;
+        return front;
+      };
+
+      assert.strictEqual(await eng.softRestart('SOCKS port changed'), true);
+      assert.notStrictEqual(eng.pac.url, previousUrl, 'новая таблица маршрутов должна получить новый URL');
+      assert.strictEqual(installedUrl, eng.pac.url, 'в системную настройку записан именно новый PAC URL');
+    } finally {
+      sysproxy.check = originalCheck;
+      sysproxy.install = originalInstall;
+      await eng.pac.stop();
+    }
+  });
+
+  await test('движок: softRestart обновляет PAC, когда старого SOCKS-переходника уже нет', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart-pac-no-front'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    const originalCheck = sysproxy.check;
+    const originalInstall = sysproxy.install;
+    let installedUrl = '';
+    try {
+      await eng.pac.start();
+      eng.pac.updateGroups([{ domains: ['youtube.com'], port: 41001 }]);
+      const previousUrl = eng.pac.url;
+      installedUrl = previousUrl;
+
+      sysproxy.check = async (url) => ({ ok: installedUrl === url, detail: installedUrl || 'устаревший PAC' });
+      sysproxy.install = async (url, _store, log) => {
+        installedUrl = url;
+        log('PAC URL обновлён тестом');
+      };
+
+      eng.running = true;
+      eng.spec = {
+        sel: [{ profile: { id: 'youtube', domains: ['youtube.com'] }, strategy: 'chain' }],
+        port: 18080,
+        extras: [],
+      };
+      eng.front = null;
+      eng.bye = { stop: async () => {} };
+      eng.extra = [];
+      eng.stopExtras = async () => { eng.extra = []; };
+      eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+      eng.launchFront = async () => {
+        const front = { ports: { youtube: 42001 }, port: 42001 };
+        eng.front = front;
+        return front;
+      };
+
+      assert.strictEqual(await eng.softRestart('previous SOCKS front missing'), true);
+      assert.notStrictEqual(eng.pac.url, previousUrl, 'PAC revision must advance');
+      assert.strictEqual(installedUrl, eng.pac.url, 'system proxy must be pointed at the new PAC URL even with no previous listeners');
+    } finally {
+      sysproxy.check = originalCheck;
+      sysproxy.install = originalInstall;
+      await eng.pac.stop();
+    }
   });
 
   console.log(results.join('\n'));

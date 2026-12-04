@@ -8,6 +8,7 @@ on:
       - "desktop/**"
       - "profiles/**"
       - "third_party/byedpi/**"
+      - "third_party/hev-socks5-tunnel/**"
       - "tools/native/**"
       - ".github/workflows/desktop.yml"
   push:
@@ -15,6 +16,7 @@ on:
       - "desktop/**"
       - "profiles/**"
       - "third_party/byedpi/**"
+      - "third_party/hev-socks5-tunnel/**"
       - "tools/native/**"
       - ".github/workflows/desktop.yml"
 
@@ -134,6 +136,13 @@ jobs:
         run: bash tools/native/build_tpws_desktop.sh darwin arm64 desktop/resources/bin/darwin
       - name: Build sing-box (Apple Silicon)
         run: bash tools/native/build_singbox_desktop.sh darwin arm64 desktop/resources/bin/darwin
+      - name: Build HevSocks5Tunnel utun backend (Apple Silicon)
+        run: bash tools/native/build_hev_tunnel_macos.sh desktop/resources/bin/darwin
+      - name: Install macOS utun supervisor
+        run: |
+          cp tools/native/macos-utun-supervisor.sh desktop/resources/bin/darwin/macos-utun-supervisor.sh
+          chmod 755 desktop/resources/bin/darwin/macos-utun-supervisor.sh
+          bash -n desktop/resources/bin/darwin/macos-utun-supervisor.sh
       - name: Collect native licenses
         run: |
           bash tools/native/collect_licenses.sh
@@ -144,9 +153,11 @@ jobs:
           file desktop/resources/bin/darwin/ciadpi
           file desktop/resources/bin/darwin/tpws
           file desktop/resources/bin/darwin/sing-box
+          file desktop/resources/bin/darwin/hev-socks5-tunnel
           lipo desktop/resources/bin/darwin/ciadpi -verify_arch arm64
           lipo desktop/resources/bin/darwin/tpws -verify_arch arm64
           lipo desktop/resources/bin/darwin/sing-box -verify_arch arm64
+          lipo desktop/resources/bin/darwin/hev-socks5-tunnel -verify_arch arm64
       - uses: actions/upload-artifact@v4
         with:
           name: ciadpi-macos

@@ -94,13 +94,49 @@ function forName(name) {
  * Для них сохраняем длинные TCP/TLS-цепочки; WhatsApp получает UDP-вариант для чатового профиля.
  */
 const SERVICE_STRATEGY_MAP = {
+  // WhatsApp Noise/chat traffic has no TLS SNI. Never leave it on a +s-only strategy.
+  // The former standalone WApp default was chain+udp; in Universal UDP is handled by sing-box,
+  // so keep its proven absolute TCP prefix but do not pass the now-ineffective UDP spoof flag.
+  whatsapp: {
+    'split+disorder': 'chain',
+    'disorder+udp': 'disorder0',
+    'split+udp': 'split0',
+    'disorder0+udp': 'disorder0',
+    'split': 'split0',
+    'disorder': 'disorder0',
+    'tlsrec': 'chain',
+    'split+tlsrec': 'chain',
+    'disorder+tlsrec': 'chain',
+    'oob+tlsrec': 'chain',
+    'oob': 'disorder0',
+    'disoob': 'disorder0',
+    'chain-tlsrec': 'chain',
+    'chain-fine': 'chain',
+    'chain-fake': 'chain',
+    'fake+disorder': 'chain',
+    'fake+oob': 'chain',
+    'fake+split': 'chain',
+    'fake+tlsrec': 'chain',
+    'fake3+disorder': 'chain',
+    'fake4+disorder': 'chain',
+    'fake6+disorder': 'chain',
+    'fake12+disorder': 'chain',
+    'fake-sni+disorder': 'chain',
+    'fake-rand+disorder': 'chain',
+    'fake-md5+disorder': 'chain',
+    'chain-fake-sni': 'chain',
+    'chain+udp': 'chain',
+  },
   youtube: { 'disorder+udp': 'chain-tlsrec', 'chain+udp': 'chain-tlsrec', 'disorder0+udp': 'chain-tlsrec', 'split+udp': 'chain-tlsrec' },
   instagram: { 'disorder+udp': 'chain-mix2', 'chain+udp': 'chain-mix2', 'disorder0+udp': 'chain-mix2', 'split+udp': 'chain-mix2' },
 };
 
+function serviceStrategyName(profileId, strategy) {
+  return (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
+}
+
 function forService(profileId, strategy) {
-  const mapped = (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
-  return forName(mapped);
+  return forName(serviceStrategyName(profileId, strategy));
 }
 
 /**
@@ -188,4 +224,4 @@ function enabledIds(config, store) {
   return Array.isArray(saved) ? all.filter((id) => saved.includes(id)) : all;
 }
 
-module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig };
+module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, serviceStrategyName, parseRaw, buildGroups, parseConfig, loadConfig };

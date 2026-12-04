@@ -64,11 +64,10 @@ class ByeDpiProcess(private val ctx: Context) {
                     proc = null
                     return false
                 }
-                try {
-                    Socket().use { it.connect(InetSocketAddress("127.0.0.1", port), 150) }
+                if (Socks5Readiness.isReady(port = port, timeoutMs = 150)) {
                     return true
-                } catch (e: Exception) {
-                    lastErr = e.toString()
+                } else {
+                    lastErr = "SOCKS5 greeting not ready"
                     Thread.sleep(80)
                 }
             }

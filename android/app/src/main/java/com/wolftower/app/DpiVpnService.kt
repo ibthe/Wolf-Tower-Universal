@@ -67,7 +67,7 @@ class DpiVpnService : VpnService() {
     private var activeEngine = Engines.BYEDPI
     private var shim: DohSocksShim? = null
 
-    /** Отдельные TCP ByeDPI outbounds для сервисов без SNI (WhatsApp), маршрутизируемые sing-box по доменам. */
+    /** Отдельные SOCKS5 outbounds; WhatsApp использует свой worker и для UDP ASSOCIATE. */
     private val extraPorts = HashMap<String, Int>()
     private val extraProcs = HashMap<String, ByeDpiProcess>()
     private var executor: ScheduledExecutorService? = null
@@ -185,13 +185,13 @@ class DpiVpnService : VpnService() {
             for ((profile, strategy) in dedicated) {
                 val port = Ports.free()
                 val extra = ByeDpiProcess(this)
-                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(strategy), ::appendLog)) {
+                if (!extra.start(port, StrategyArgs.dedicatedProcessArgs(profile.id, strategy, noUdpArgs()), ::appendLog)) {
                     fail("Не удалось запустить отдельный TCP-маршрут для ${profile.name}")
                     return
                 }
                 extraProcs[profile.id] = extra
                 extraPorts[profile.id] = port
-                appendLog("${profile.name}: отдельный TCP outbound подготовлен на порту $port")
+                appendLog("${profile.name}: отдельный SOCKS5 outbound подготовлен на порту $port")
             }
         }
 
@@ -216,12 +216,19 @@ class DpiVpnService : VpnService() {
                 appendLog("Основной TCP-маршрут: sing-box -> DoH SOCKS :$tcpProxyPort -> ByeDPI :$byePort")
             }
             val router = LocalProcess("sing-box-transport-router")
-            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, tcpProxyPort, engine, router, ::appendLog, serviceRoutes)) {
+            val whatsappUdpEnabled = "-U" !in noUdpArgs()
+            // Route every UDP packet through WhatsApp only when WhatsApp is the sole VPN-selected app.
+            // In a mixed TUN, keep other apps' UDP direct and use hostname-scoped WhatsApp rules.
+            val whatsappUdpAllTraffic = Settings.enabledIds(this) == setOf("whatsapp")
+            if (!SingBoxRunner.startTcpUdpRouter(
+                    this, socksPort, tcpProxyPort, engine, router, ::appendLog,
+                    serviceRoutes, whatsappUdpEnabled, whatsappUdpAllTraffic,
+                )) {
                 fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
                 return
             }
             transportRouter = router
-            appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box")
+            appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box (WhatsApp UDP -> ByeDPI при включённой поддержке)")
         }
 
         val routes = ArrayList<ShimRoute>()
@@ -233,7 +240,7 @@ class DpiVpnService : VpnService() {
             for ((p, st) in dedicatedSelection()) {
                 val port = Ports.free()
                 val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forService(p.id, st), ::appendLog)) {
                     fail(tr("ByeDPI не запустился"))
                     return
                 }
@@ -298,8 +305,11 @@ class DpiVpnService : VpnService() {
         }
         appendLog("Стратегии: " + selection.joinToString { "${it.first.name}=${it.second}" })
 
-        val ded = dedicatedSelection(selection)
-        return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(selection.filter { it !in ded })
+        val plan = ServiceRoutePolicy.plan(selection)
+        if (plan.whatsappNoSniFallback) {
+            appendLog("WhatsApp: включён no-SNI fallback через основной ByeDPI; известные домены сервисов идут отдельными маршрутами")
+        }
+        return StrategyArgs.BASE + noUdpArgs() + StrategyArgs.buildGroups(plan.mainSelection)
     }
 
     /**
@@ -317,13 +327,13 @@ class DpiVpnService : VpnService() {
     }
 
     /**
-     * Сервисы с match_all (WhatsApp) получают отдельный ByeDPI outbound, если одновременно включено несколько сервисов.
-     * sing-box выбирает его по домену до передачи TCP-соединения; при одном сервисе фильтр не нужен.
+     * Выделенные процессы для доменных маршрутов. При нескольких сервисах с WhatsApp
+     * основной процесс остаётся без SNI-фильтра и использует стратегию WhatsApp как fallback;
+     * известные домены каждого активного сервиса направляются в отдельный процесс.
      */
     private fun dedicatedSelection(selection: List<Pair<Profile, String>> = currentSelection()): List<Pair<Profile, String>> {
         if (activeEngine != Engines.BYEDPI) return emptyList()
-        val active = selection.filter { it.second != "none" }
-        return if (selection.size > 1) active.filter { it.first.matchAll } else emptyList()
+        return ServiceRoutePolicy.plan(selection).dedicatedSelection
     }
 
     private fun currentSelection(): List<Pair<Profile, String>> {
@@ -517,7 +527,7 @@ class DpiVpnService : VpnService() {
                 val port = extraPorts[p.id] ?: continue
                 extraProcs[p.id]?.stop()
                 val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                if (!ep.start(port, StrategyArgs.dedicatedProcessArgs(p.id, st, noUdpArgs()), ::appendLog)) {
                     extraProcs.remove(p.id)
                     return false
                 }

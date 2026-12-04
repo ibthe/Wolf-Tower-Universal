@@ -23,32 +23,36 @@ const DOH_ENDPOINTS = [
 const agent = new https.Agent({ keepAlive: false, maxSockets: 8 });
 const dohStat = { ok: 0, fail: 0, lastOk: 0, lastFail: 0, lastErr: '', stale: 0, system: 0 };
 const STALE_MS = 12 * 60 * 60 * 1000; // сколько после истечения TTL адрес ещё годится как запасной
-const cache = new Map(); // host -> { ips, exp }
-const inflight = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
+const cache = new Map(); // IPv4 host -> { ips, exp }
+const inflight = new Map();
+const cache6 = new Map(); // IPv6 host -> { ips, exp }
+const inflight6 = new Map(); // host -> Promise: не дублируем параллельные DoH-запросы одного домена
 const MIN_TTL = 60;
 const MAX_TTL = 600;
 
 /** Достаёт IPv4-адреса (запись типа A) и TTL из ответа DoH в формате JSON. */
-function parseDohAnswer(json) {
+function parseDohAnswer(json, family = 4) {
   if (!json || json.Status !== 0 || !Array.isArray(json.Answer)) return { ips: [], ttl: 0 };
-  const a = json.Answer.filter((r) => r && r.type === 1 && net.isIPv4(String(r.data)));
+  const recordType = family === 6 ? 28 : 1;
+  const a = json.Answer.filter((r) => r && r.type === recordType && net.isIP(String(r.data)) === family);
   return {
     ips: a.map((r) => String(r.data)),
     ttl: a.length ? Math.min(...a.map((r) => Number(r.TTL) || 0)) : 0,
   };
 }
 
-function dohQuery(ep, name, timeoutMs) {
+function dohQuery(ep, name, timeoutMs, localAddress = null, recordType = 'A') {
   return new Promise((resolve, reject) => {
     const opts = {
       host: ep.host,
       servername: ep.servername,
       port: ep.port || 443,
-      path: `${ep.path}?name=${encodeURIComponent(name)}&type=A`,
+      path: `${ep.path}?name=${encodeURIComponent(name)}&type=${recordType}`,
       method: 'GET',
       headers: { Accept: 'application/dns-json', Host: ep.authority },
       agent,
       timeout: timeoutMs,
+      ...(localAddress ? { localAddress } : {}),
     };
     const req = https.request(opts, (res) => {
       if (res.statusCode !== 200) {
@@ -59,8 +63,8 @@ function dohQuery(ep, name, timeoutMs) {
       res.on('data', (d) => parts.push(d));
       res.on('end', () => {
         try {
-          const r = parseDohAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')));
-          r.ips.length ? resolve(r) : reject(new Error('нет записей A'));
+          const r = parseDohAnswer(JSON.parse(Buffer.concat(parts).toString('utf8')), recordType === 'AAAA' ? 6 : 4);
+          r.ips.length ? resolve(r) : reject(new Error('нет записей ' + recordType));
         } catch (e) {
           reject(e);
         }
@@ -77,9 +81,16 @@ function dohQuery(ep, name, timeoutMs) {
  * на остальные: разные серверы отдают разные адреса, а часть адресов провайдер может блокировать по IP
  * (например, у Instagram один адрес закрыт, а другой открывается).
  */
-function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
+// Additional endpoints are consulted only after a WhatsApp Web/media failure.
+// Each endpoint is pinned by IP, while TLS SNI and HTTP Host remain the resolver hostname.
+const WHATSAPP_DOH_ENDPOINTS = [
+  { host: '94.140.14.14', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.15.15', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+];
+
+function dohResolveFromEndpoints(name, endpoints, timeoutMs, graceMs, localAddress, recordType) {
   return new Promise((resolve, reject) => {
-    let left = DOH_ENDPOINTS.length;
+    let left = endpoints.length;
     let lastErr;
     const ips = [];
     let ttl = Infinity;
@@ -89,10 +100,12 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 });
+      ips.length
+        ? resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 })
+        : reject(lastErr || new Error('нет ответов DoH'));
     };
-    for (const ep of DOH_ENDPOINTS) {
-      dohQuery(ep, name, timeoutMs).then(
+    for (const ep of endpoints) {
+      dohQuery(ep, name, timeoutMs, localAddress, recordType).then(
         (r) => {
           ips.push(...r.ips);
           ttl = Math.min(ttl, r.ttl);
@@ -101,23 +114,40 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250) {
         },
         (e) => {
           lastErr = e;
-          if (--left === 0) (ips.length ? finish() : reject(lastErr));
+          if (--left === 0) finish();
         }
       );
     }
   });
 }
 
+function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, recordType = 'A') {
+  return dohResolveFromEndpoints(name, DOH_ENDPOINTS, timeoutMs, graceMs, localAddress, recordType);
+}
+
+/** Expanded independent resolver pool, used only for retries of WhatsApp Web/media hostnames. */
+function dohResolveWhatsApp(name, timeoutMs = 3000, graceMs = 700, localAddress = null, recordType = 'A') {
+  return dohResolveFromEndpoints(
+    name,
+    [...DOH_ENDPOINTS, ...WHATSAPP_DOH_ENDPOINTS],
+    timeoutMs,
+    graceMs,
+    localAddress,
+    recordType
+  );
+}
+
 /**
  * IPv4-адреса домена: сначала DoH, при недоступности DoH системный DNS. Результат кэшируется.
  * @param {(name: string) => Promise<{ips: string[], ttl: number}>} [doh] подмена для тестов
  */
-async function resolve4(host, doh = dohResolve) {
+async function resolve4(host, doh = dohResolve, lookup = dns.promises.lookup, { fresh = false } = {}) {
   if (net.isIPv4(host)) return [host];
   const key = host.toLowerCase();
-  const hit = cache.get(key);
+  // WhatsApp may need a new DNS view after SOCKS reports host-unreachable; do not reuse the still-live TTL cache.
+  const hit = fresh ? null : cache.get(key);
   if (hit && hit.exp > Date.now()) return hit.ips;
-  if (inflight.has(key)) return inflight.get(key);
+  if (!fresh && inflight.has(key)) return inflight.get(key);
 
   const pending = (async () => {
     let res = null;
@@ -139,7 +169,7 @@ async function resolve4(host, doh = dohResolve) {
         return hit.ips;
       }
       dohStat.system++;
-      const list = await dns.promises.lookup(key, { family: 4, all: true });
+      const list = await lookup(key, { family: 4, all: true });
       res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
     }
     const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
@@ -151,6 +181,44 @@ async function resolve4(host, doh = dohResolve) {
     return await pending;
   } finally {
     if (inflight.get(key) === pending) inflight.delete(key);
+  }
+}
+
+async function resolve6(host, doh = (name) => dohResolve(name, 3000, 250, null, 'AAAA'), lookup = dns.promises.lookup) {
+  const literal = String(host).split('%')[0];
+  if (net.isIP(literal) === 6) return [literal];
+  const key = String(host).toLowerCase();
+  const hit = cache6.get(key);
+  if (hit && hit.exp > Date.now()) return hit.ips;
+  if (inflight6.has(key)) return inflight6.get(key);
+  const pending = (async () => {
+    let res = null;
+    try {
+      res = await doh(key);
+      dohStat.ok++;
+      dohStat.lastOk = Date.now();
+    } catch (e) {
+      dohStat.fail++;
+      dohStat.lastFail = Date.now();
+      dohStat.lastErr = e && e.message ? e.message : String(e);
+    }
+    if (!res || !res.ips.length) {
+      if (hit && Date.now() - hit.exp < STALE_MS) {
+        dohStat.stale++;
+        cache6.set(key, { ips: hit.ips, exp: Date.now() + 30 * 1000 });
+        return hit.ips;
+      }
+      dohStat.system++;
+      const list = await lookup(key, { family: 6, all: true });
+      res = { ips: list.map((x) => x.address), ttl: MIN_TTL };
+    }
+    const ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, res.ttl || MIN_TTL));
+    cache6.set(key, { ips: res.ips, exp: Date.now() + ttl * 1000 });
+    return res.ips;
+  })();
+  inflight6.set(key, pending);
+  try { return await pending; } finally {
+    if (inflight6.get(key) === pending) inflight6.delete(key);
   }
 }
 
@@ -177,6 +245,33 @@ function readExact(sock, n) {
   });
 }
 
+function ipv6ToBuffer(address) {
+  let value = String(address).split('%')[0].toLowerCase();
+  if (net.isIP(value) !== 6) throw new Error('Некорректный IPv6-адрес: ' + address);
+  if (value.includes('.')) {
+    const at = value.lastIndexOf(':');
+    const octets = value.slice(at + 1).split('.').map(Number);
+    if (octets.length !== 4 || octets.some((x) => !Number.isInteger(x) || x < 0 || x > 255)) {
+      throw new Error('Некорректный IPv4 suffix в IPv6-адресе');
+    }
+    value = value.slice(0, at) + ':' + ((octets[0] << 8) | octets[1]).toString(16) + ':' + ((octets[2] << 8) | octets[3]).toString(16);
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) throw new Error('Некорректное сжатие IPv6');
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const zeros = 8 - left.length - right.length;
+  if ((halves.length === 1 && zeros !== 0) || zeros < 0) throw new Error('Некорректное количество IPv6-групп');
+  const groups = [...left, ...Array(zeros).fill('0'), ...right];
+  if (groups.length !== 8) throw new Error('Некорректное количество IPv6-групп');
+  const out = Buffer.alloc(16);
+  groups.forEach((group, i) => {
+    if (!/^[0-9a-f]{1,4}$/.test(group)) throw new Error('Некорректная IPv6-группа');
+    out.writeUInt16BE(parseInt(group, 16), i * 2);
+  });
+  return out;
+}
+
 /** Подключается к ByeDPI по SOCKS5 и просит соединение с IPv4:портом. Возвращает сокет и ответ ByeDPI. */
 async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, track = () => {}) {
   const up = net.connect({ host: '127.0.0.1', port: upstreamPort });
@@ -191,14 +286,31 @@ async function connectViaUpstream(upstreamPort, ip, port, timeoutMs = 8000, trac
   up.write(Buffer.from([5, 1, 0]));
   const hello = await readExact(up, 2);
   if (hello[0] !== 5 || hello[1] !== 0) throw new Error('ByeDPI отказал в SOCKS5');
-  const req = Buffer.alloc(10);
-  req.set([5, 1, 0, 1], 0);
-  ip.split('.').forEach((o, i) => (req[4 + i] = Number(o)));
-  req.writeUInt16BE(port, 8);
+  const address = String(ip).split('%')[0];
+  const family = net.isIP(address);
+  let req;
+  if (family === 4) {
+    req = Buffer.alloc(10);
+    req.set([5, 1, 0, 1], 0);
+    address.split('.').forEach((o, i) => (req[4 + i] = Number(o)));
+    req.writeUInt16BE(port, 8);
+  } else if (family === 6) {
+    req = Buffer.alloc(22);
+    req.set([5, 1, 0, 4], 0);
+    ipv6ToBuffer(address).copy(req, 4);
+    req.writeUInt16BE(port, 20);
+  } else {
+    throw new Error('ByeDPI SOCKS5: некорректный адрес назначения ' + ip);
+  }
   up.write(req);
   const head = await readExact(up, 4);
-  const rest = head[3] === 1 ? 6 : head[3] === 4 ? 18 : 0;
-  const tail = rest ? await readExact(up, rest) : Buffer.alloc(0);
+  let tail;
+  if (head[3] === 1) tail = await readExact(up, 6);
+  else if (head[3] === 4) tail = await readExact(up, 18);
+  else if (head[3] === 3) {
+    const len = await readExact(up, 1);
+    tail = Buffer.concat([len, await readExact(up, len[0] + 2)]);
+  } else throw new Error('ByeDPI SOCKS5 вернул неизвестный ATYP: ' + head[3]);
   up.setTimeout(0);
   return { up, rep: head[1], reply: Buffer.concat([head, tail]) };
 }
@@ -226,6 +338,11 @@ function connectDirect(ip, port, timeoutMs = 8000, track = () => {}) {
   });
 }
 
+/** ByeDPI запущен с -X (IPv4-only); IPv6 оставляем только для прямого резервного пути. */
+function ipsForPath(path, ips) {
+  return path && (path.direct || path.ipv6) ? ips : ips.filter((ip) => net.isIP(String(ip).split('%')[0]) === 4);
+}
+
 /** path: { id, port } (ByeDPI) или { id: 'direct', direct: true }. */
 function connectPath(path, ip, port, timeoutMs, track) {
   return path && path.direct ? connectDirect(ip, port, timeoutMs, track) : connectViaUpstream(path.port, ip, port, timeoutMs, track);
@@ -248,9 +365,14 @@ const FAMILIES = [
   },
   {
     key: 'whatsapp-web',
-    // Не смешиваем запомненные рабочие IP Instagram/Facebook с адресами WhatsApp.
+    // WhatsApp использует только A-записи исходного hostname: чужие Meta-host IP не гарантируют
+    // совместимость с исходным TLS SNI. Никаких IP Instagram/Facebook в пул WhatsApp не добавляем.
     suffixes: ['whatsapp.com', 'wa.me', 'static.whatsapp.net', 'mmg.whatsapp.net', 'pps.whatsapp.net', 'cdn.whatsapp.net', 'crashlogs.whatsapp.net'],
-    siblings: ['web.whatsapp.com', 'www.whatsapp.com', 'static.whatsapp.net'],
+    siblings: [],
+    hostScoped: true,
+    ownLimit: 12,
+    siblingLimit: 0,
+    maxIps: 12,
   },
 ];
 
@@ -319,39 +441,47 @@ function resetMemory() {
   pathGoodGroup.clear();
   cache.clear();
   inflight.clear();
+  cache6.clear();
+  inflight6.clear();
 }
 
 /** Список адресов для попыток: свои, затем рабочий адрес семейства, затем адреса соседних хостов. */
-async function candidateIps(host, doh) {
+async function candidateIps(host, doh = dohResolve, lookup = dns.promises.lookup, doh6 = null, options = {}) {
+  const resolveAaaa = doh6;
+  const literal = String(host).split('%')[0];
+  if (net.isIP(literal)) return [literal];
   const fam = familyOf(host);
   const remembered = hostGood.get(host.toLowerCase());
   const rememberedIps = remembered && remembered.exp > Date.now() ? remembered.ips.filter((ip) => !isBad(ip)) : [];
-  let ownRaw = [];
-  try {
-    ownRaw = await resolve4(host, doh);
-  } catch (e) {
-    if (!fam && !rememberedIps.length) throw e;
+  const [v4, v6] = await Promise.allSettled([
+    resolve4(host, doh, lookup, { fresh: !!options.freshDns }),
+    resolveAaaa ? resolve6(host, resolveAaaa, lookup) : Promise.resolve([]),
+  ]);
+  const ownRaw = v4.status === 'fulfilled' ? v4.value : [];
+  const own6 = v6.status === 'fulfilled' ? v6.value : [];
+  if (!ownRaw.length && !own6.length && !fam && !rememberedIps.length) {
+    throw (v4.status === 'rejected' ? v4.reason : v6.status === 'rejected' ? v6.reason : new Error('нет записей A'));
   }
   let out;
   if (fam) {
-    const sib = await Promise.allSettled(fam.siblings.map((h) => resolve4(h, doh)));
+    const sib = await Promise.allSettled(fam.siblings.map((h) => resolve4(h, doh, lookup)));
     const siblingRaw = sib.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
     const healthyOwn = ownRaw.filter((ip) => !isBad(ip));
     const healthySibling = siblingRaw.filter((ip) => !isBad(ip));
-    const good = familyGood.get(fam.key);
-    // A remembered family IP is useful only after a real TLS/application response and while not marked silent.
-    const healthy = [...healthyOwn.slice(0, 2), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, 3)];
+    const good = fam.hostScoped ? null : familyGood.get(fam.key);
+    const ownLimit = fam.ownLimit || 2;
+    const siblingLimit = fam.siblingLimit || 3;
+    const healthy = [...healthyOwn.slice(0, ownLimit), ...(good && !isBad(good) ? [good] : []), ...healthySibling.slice(0, siblingLimit)];
     out = healthy.length
-      ? healthy
-      : [...ownRaw.slice(0, 2), ...(good ? [good] : []), ...siblingRaw.slice(0, 3), ...ownRaw.slice(2, 3)];
+      ? [...healthy, ...own6]
+      : [...ownRaw.slice(0, ownLimit), ...(good ? [good] : []), ...siblingRaw.slice(0, siblingLimit), ...ownRaw.slice(ownLimit, ownLimit + 1), ...own6];
   } else {
-    out = [...byHealth(ownRaw).slice(0, 4)];
+    out = [...byHealth(ownRaw).slice(0, 4), ...own6];
   }
-  // Сначала адреса, с которых именно этот hostname уже отдавал данные; DNS может вернуть мёртвый edge.
   out = [...rememberedIps, ...out];
   const list = [...new Set(out)];
   if (!list.length) throw new Error('нет адресов');
-  return list.slice(0, 6);
+  return list.slice(0, fam ? (fam.maxIps || 6) : 6);
 }
 
 /**
@@ -481,6 +611,10 @@ class DohSocks {
     routes = [],
     log = () => {},
     doh = dohResolve,
+    dohWhatsApp = null,
+    lookup = dns.promises.lookup,
+    doh6 = null,
+    ipv6Upstream = false,
     staggerMs = 1500,
     connectTimeoutMs = 8000,
     firstByteMs = 6000,
@@ -499,6 +633,10 @@ class DohSocks {
     this.seen = new Set(); // хосты, о первом соединении с которыми уже записано в журнал
     this.log = log;
     this.doh = doh;
+    this.dohWhatsApp = typeof dohWhatsApp === 'function' ? dohWhatsApp : null;
+    this.lookup = lookup;
+    this.doh6 = doh6;
+    this.ipv6Upstream = !!ipv6Upstream;
     this.staggerMs = staggerMs;
     this.connectTimeoutMs = connectTimeoutMs;
     this.firstByteMs = firstByteMs;
@@ -671,10 +809,10 @@ class DohSocks {
 
   /** Пути к хосту по порядку: основной (свой ByeDPI маршрута или общий), затем запасные. */
   pathsFor(route) {
-    const list = [route ? { id: 'route', port: route.port } : { id: 'main', port: this.upstreamPort }];
+    const list = [route ? { id: 'route', port: route.port, ipv6: this.ipv6Upstream } : { id: 'main', port: this.upstreamPort, ipv6: this.ipv6Upstream }];
     if (route) {
       const fb = route.fallback || ['direct'];
-      if (fb.includes('main')) list.push({ id: 'main', port: this.upstreamPort });
+      if (fb.includes('main')) list.push({ id: 'main', port: this.upstreamPort, ipv6: this.ipv6Upstream });
     }
     if (this.directFallback && (!route || (route.fallback || ['direct']).includes('direct'))) list.push({ id: 'direct', direct: true });
     return list;
@@ -733,7 +871,7 @@ class DohSocks {
 
     let ips;
     try {
-      ips = await candidateIps(host, this.doh);
+      ips = await candidateIps(host, this.doh, this.lookup, this.doh6);
     } catch (e) {
       this.noteFail(host, e.message);
       client.write(FAIL(4)); // хост недостижим
@@ -754,7 +892,9 @@ class DohSocks {
     // Если путь отказывает уже при подключении (процесс ByeDPI упал, порт закрыт), пробуем остальные, а не сдаёмся.
     for (const path of ordered) {
       try {
-        r = await raceConnect(path.port, ips, port, {
+        const pathIps = ipsForPath(path, ips);
+        if (!pathIps.length) continue;
+        r = await raceConnect(path.port, pathIps, port, {
           staggerMs: this.staggerMs,
           timeoutMs: this.connectTimeoutMs,
           path,
@@ -767,6 +907,42 @@ class DohSocks {
       } catch (e) {
         lastErr = e;
         if (client.destroyed) return;
+      }
+    }
+    if (!r && route && route.name.startsWith('WhatsApp')) {
+      // SOCKS code 4 / TCP timeout means the current resolved destination did not connect.
+      // Refresh only this exact WhatsApp hostname, bypassing its still-valid 60s DNS cache;
+      // never borrow addresses from Facebook/Instagram hostnames.
+      try {
+        const useExpandedWhatsAppDns = route.name.startsWith('WhatsApp Web') || route.name.startsWith('WhatsApp media/CDN');
+        const refreshDoh = useExpandedWhatsAppDns && this.dohWhatsApp ? this.dohWhatsApp : this.doh;
+        const refreshed = await candidateIps(host, refreshDoh, this.lookup, this.doh6, { freshDns: true });
+        const tried = new Set(ips);
+        const freshOnly = refreshed.filter((ip) => !tried.has(ip));
+        if (freshOnly.length) {
+          this.log(`WhatsApp DNS refresh: ${host}, новые адреса ${freshOnly.join(', ')}`);
+          for (const path of ordered) {
+            const pathIps = ipsForPath(path, freshOnly);
+            if (!pathIps.length) continue;
+            try {
+              r = await raceConnect(path.port, pathIps, port, {
+                staggerMs: this.staggerMs,
+                timeoutMs: this.connectTimeoutMs,
+                path,
+                track: (sock) => {
+                  this.sockets.add(sock);
+                  sock.once('close', () => this.sockets.delete(sock));
+                },
+              });
+              ips = [...ips, ...freshOnly];
+              break;
+            } catch (e) { lastErr = e; if (client.destroyed) return; }
+          }
+        } else {
+          this.log(`WhatsApp DNS refresh: ${host}, новых адресов нет; ${useExpandedWhatsAppDns && this.dohWhatsApp ? 'расширенный пул DoH' : 'DoH'} вернул прежний набор`);
+        }
+      } catch (e) {
+        this.log(`WhatsApp DNS refresh не удался для ${host}: ${e.message}`);
       }
     }
     if (!r) {
@@ -791,22 +967,26 @@ class DohSocks {
    * Вариант, молчавший весь свой таймаут, помечается молчащим.
    * Возвращает { conn, reply } или null.
    */
-  firstReply(client, hello, first, { host, port, ips, rec, group, paths }) {
+  firstReply(client, hello, first, { host, port, ips, rec, group, paths, route }) {
     return new Promise((resolve) => {
       const firstPath = first.path || { id: 'main' };
       let extras = [];
       {
-        const alt = orderPaths(paths, group, first.ip).filter((p) => p.id !== firstPath.id);
+        const alt = orderPaths(paths, group, first.ip).filter((p) => p.id !== firstPath.id && ipsForPath(p, [first.ip]).length);
         const altOk = alt.filter((p) => !isPathBad(first.ip, p.id));
         for (const p of altOk.length ? altOk : alt) extras.push({ ip: first.ip, path: p });
         for (const ip of ips) {
           if (ip === first.ip) continue;
-          extras.push({ ip, path: orderPaths(paths, group, ip)[0] });
+          const candidatePath = orderPaths(paths, group, ip).find((p) => ipsForPath(p, [ip]).length);
+          if (candidatePath) extras.push({ ip, path: candidatePath });
         }
-        extras = extras.slice(0, Math.max(0, this.maxAttempts - 1));
+        const maxAttempts = route && Number.isInteger(route.maxAttempts) ? route.maxAttempts : this.maxAttempts;
+        extras = extras.slice(0, Math.max(0, maxAttempts - 1));
       }
       const tried = [`${first.ip}/${firstPath.id}`];
       const attempts = [];
+      const youtubeCdn = /(^|\.)(googlevideo\.com|c\.youtube\.com)$/i.test(host);
+      const traceStarted = Date.now();
       let idx = 0;
       let live = 0;
       let done = false;
@@ -815,6 +995,31 @@ class DohSocks {
         if (done) return;
         done = true;
         clearTimeout(hedge);
+        // Mark attempts still in setup as cancelled before writing the trace.
+        // A faster fallback may win while another path is still negotiating SOCKS;
+        // that path must not be reported as silently timing out on TLS.
+        if (win) {
+          for (const a of attempts) {
+            if ((!a.conn || a.conn !== win.conn) && a.result === 'connecting') a.result = 'cancelled';
+          }
+        }
+        if (youtubeCdn) {
+          const summary = attempts.map((a) => {
+            const target = `${a.spec.ip}/${a.spec.path.id}`;
+            if (a.result === 'reply') return `${target}: TCP ${a.connectMs} мс, TLS-ответ ${a.waitMs} мс (${a.bytes} Б)`;
+            if (a.result === 'silent') return `${target}: TCP установлен, TLS молчит ${a.waitMs} мс`;
+            if (a.result === 'connect-error') return `${target}: TCP/SOCKS ошибка ${a.error}`;
+            if (a.result === 'cancelled') return `${target}: отменено после победы другого пути`;
+            return `${target}: ${a.result || 'не завершено'}`;
+          });
+          const winner = win
+            ? `победитель ${win.conn.ip}/${win.conn.path.id}`
+            : 'ни один путь не получил TLS-ответ';
+          this.noteOnce(
+            `youtube-tls:${host}:${win ? 'ok' : 'fail'}`,
+            `YouTube TLS CDN ${host}:${port} — ${winner} за ${Date.now() - traceStarted} мс; попытки: ${summary.join('; ') || 'нет'}`
+          );
+        }
         for (const a of attempts) if (!win || a.conn !== win.conn) a.conn && a.conn.up.destroy();
         resolve(win);
       };
@@ -836,7 +1041,8 @@ class DohSocks {
       };
       const run = async (spec, pre, timeoutMs) => {
         live++;
-        const a = { spec, conn: null };
+        const attemptStarted = Date.now();
+        const a = { spec, conn: null, result: 'connecting', waitMs: 0, bytes: 0, error: '' };
         attempts.push(a);
         let conn = pre;
         if (!conn) {
@@ -850,26 +1056,35 @@ class DohSocks {
               });
             });
             if (conn.rep !== 0) throw new Error('код ответа ' + conn.rep);
-          } catch (_) {
+          } catch (e) {
+            a.result = 'connect-error';
+            a.error = e && e.message ? e.message : String(e);
             if (conn && conn.up) conn.up.destroy();
             return lost();
           }
         }
+        a.connectMs = Date.now() - attemptStarted;
         conn.ip = spec.ip;
         conn.path = spec.path;
         a.conn = conn;
         if (done) {
+          a.result = 'cancelled';
           conn.up.destroy();
           live--;
           return;
         }
+        const waitStarted = Date.now();
         const reply = await waitFirstByte(conn.up, hello, timeoutMs);
+        a.waitMs = Date.now() - waitStarted;
         if (done) {
+          a.result = 'cancelled';
           conn.up.destroy();
           live--;
           return;
         }
         if (reply) {
+          a.result = 'reply';
+          a.bytes = reply.length;
           live--;
           if (spec.ip !== first.ip || spec.path.id !== firstPath.id) {
             this.counters.hedgeWins++;
@@ -878,7 +1093,8 @@ class DohSocks {
           }
           return finish({ conn, reply, tried });
         }
-        // молчал весь свой срок
+        // TCP/SOCKS CONNECT прошёл, но TLS-ответа за отведённое время не было.
+        a.result = 'silent';
         markBad(spec.ip);
         markPathBad(spec.ip, spec.path.id);
         conn.up.destroy();
@@ -938,7 +1154,7 @@ class DohSocks {
       this.rememberHealthy(label, host, cur.ip);
       if (cur.path) markPathGood(cur.ip, cur.path.id, group);
       const fam = familyOf(host);
-      if (fam) familyGood.set(fam.key, cur.ip);
+      if (fam && !fam.hostScoped) familyGood.set(fam.key, cur.ip);
       this.noteOk(host, cur.ip, Date.now() - tRace, cur.path);
     };
 
@@ -950,7 +1166,7 @@ class DohSocks {
     }
     const isTls = hello && hello.length > 2 && hello[0] === 0x16 && hello[1] === 0x03;
     if (isTls) {
-      const win = await this.firstReply(client, hello, cur, { host, port, ips, rec, group, paths });
+      const win = await this.firstReply(client, hello, cur, { host, port, ips, rec, group, paths, route });
       if (client.destroyed) return;
       if (!win) {
         this.counters.silent++;
@@ -1062,11 +1278,13 @@ class DohSocks {
 module.exports = {
   DohSocks,
   resolve4,
+  resolve6,
   parseDohAnswer,
   dohResolve,
+  dohResolveWhatsApp,
   raceConnect,
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, WHATSAPP_DOH_ENDPOINTS, hostGood, ipv6ToBuffer, ipsForPath },
 };
