@@ -956,7 +956,7 @@ class DohSocks {
       }
       const tried = [`${first.ip}/${firstPath.id}`];
       const attempts = [];
-      const youtubeCdn = /(^|\\.)(googlevideo\\.com|c\\.youtube\\.com)$/i.test(host);
+      const youtubeCdn = /(^|\.)(googlevideo\.com|c\.youtube\.com)$/i.test(host);
       const traceStarted = Date.now();
       let idx = 0;
       let live = 0;
