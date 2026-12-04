@@ -820,7 +820,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
         s.once('data', (d) => {
           seenAtyp = d[3];
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-          s.on('data', (x) => s.write(replyBytes || Buffer.concat([Buffer.from('ok:'), x])));
+          s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
         });
       });
     });
@@ -866,7 +866,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
           if (blockedIps.includes(ip)) return; // молчим: соединение "висит"
           if (unreachableIps.includes(ip)) return s.write(Buffer.from([5, 4, 0, 1, 0, 0, 0, 0, 0, 0])); // SOCKS host unreachable
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-          s.on('data', (x) => s.write(replyBytes || Buffer.concat([Buffer.from('ok:'), x])));
+          s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
         });
       });
     });
@@ -1052,7 +1052,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
           seen.push(ip);
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
           if (silentIps.includes(ip)) return s.on('data', () => {}); // принимаем и молчим
-          s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
+          s.on('data', (x) => s.write(replyBytes || Buffer.concat([Buffer.from('ok:'), x])));
         });
       });
     });
@@ -1235,7 +1235,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const seenRoute = [];
     const seenMain = [];
     const routeSrv = await fakeSilentUpstream(['203.0.113.50'], seenRoute); // свой путь молчит на этом адресе
-    // Имитация TLS Alert record: это ответ сервера на ClientHello, а не эхо запроса.\n    const mainSrv = await fakeSilentUpstream([], seenMain, Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28]));
+    // Имитация TLS Alert record: это ответ сервера на ClientHello, а не эхо запроса.
+    const mainSrv = await fakeSilentUpstream([], seenMain, Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28]));
     const logs = [];
     const front = new DohSocks({
       upstreamPort: mainSrv.address().port,
