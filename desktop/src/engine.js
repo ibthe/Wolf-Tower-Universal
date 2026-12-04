@@ -309,6 +309,17 @@ class Engine extends EventEmitter {
     return groups;
   }
 
+  /** Применяет текущую версию PAC в системе и проверяет результат. */
+  async applyPacSettings() {
+    let state = await sysproxy.check(this.pac.url);
+    if (!state.ok) {
+      await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
+      state = await sysproxy.check(this.pac.url);
+    }
+    if (!state.ok) throw new Error('система не приняла настройку прокси (' + state.detail + ')');
+    this.log('Системный прокси: PAC ' + this.pac.url + ' активен');
+  }
+
   async startByedpi(sel) {
     // Сервисы match_all (чат WhatsApp идёт по Noise без SNI) не может поймать фильтр --hosts: он смотрит только на SNI.
     // Когда включено несколько сервисов, такому сервису нужен свой ByeDPI без фильтра; переходник направляет в него
@@ -361,15 +372,8 @@ class Engine extends EventEmitter {
         if (n <= 3) this.log(`PAC запрошен системой или браузером (${n}-й раз)`);
       };
       this.pac.updateGroups(this.pacGroups(sel, front.ports));
-      // Ставим PAC не по флагу, а по факту: порт PAC-сервера меняется при каждом запуске программы, а настройки
-      // системы могли остаться от прошлого сеанса или быть не применены (отменён запрос пароля).
-      let state = await sysproxy.check(this.pac.url);
-      if (!state.ok) {
-        await sysproxy.install(this.pac.url, this.store, (m) => this.log(m));
-        state = await sysproxy.check(this.pac.url);
-      }
-      if (!state.ok) throw new Error('система не приняла настройку прокси (' + state.detail + ')');
-      this.log('Системный прокси: PAC ' + this.pac.url + ' активен');
+      // Проверяем фактический URL в настройках ОС: после остановки/перезапуска версия PAC меняется.
+      await this.applyPacSettings();
     } catch (e) {
       this.log('Не удалось настроить системный прокси: ' + e.message);
       this.pac.update([], 0);
@@ -637,7 +641,10 @@ class Engine extends EventEmitter {
         const front = await this.launchFront(prev);
         if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
           this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
-          this.log('Порты переходника изменились, PAC обновлён');
+          // Одного обновления содержимого локального PAC недостаточно: ОС могла закэшировать старый URL.
+          // Переустанавливаем новую версию URL после смены SOCKS-портов.
+          await this.applyPacSettings();
+          this.log('Порты переходника изменились, системный PAC обновлён');
         }
       }
       this.log('Конвейер перезапущен');
