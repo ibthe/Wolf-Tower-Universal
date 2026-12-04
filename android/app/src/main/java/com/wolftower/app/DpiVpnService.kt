@@ -185,7 +185,7 @@ class DpiVpnService : VpnService() {
             for ((profile, strategy) in dedicated) {
                 val port = Ports.free()
                 val extra = ByeDpiProcess(this)
-                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forServiceWithUdp(profile.id, strategy), ::appendLog)) {
+                if (!extra.start(port, StrategyArgs.dedicatedProcessArgs(profile.id, strategy, noUdpArgs()), ::appendLog)) {
                     fail("Не удалось запустить отдельный TCP-маршрут для ${profile.name}")
                     return
                 }
@@ -532,7 +532,7 @@ class DpiVpnService : VpnService() {
                 val port = extraPorts[p.id] ?: continue
                 extraProcs[p.id]?.stop()
                 val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forServiceWithUdp(p.id, st), ::appendLog)) {
+                if (!ep.start(port, StrategyArgs.dedicatedProcessArgs(p.id, st, noUdpArgs()), ::appendLog)) {
                     extraProcs.remove(p.id)
                     return false
                 }
