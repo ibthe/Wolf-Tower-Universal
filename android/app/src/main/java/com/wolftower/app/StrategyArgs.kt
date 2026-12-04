@@ -93,7 +93,42 @@ object StrategyArgs {
      * -a1 предназначен для UDP/STUN и не переносится на TLS-трафик YouTube/Instagram.
      */
     fun forService(profileId: String, name: String): List<String> {
+        // WhatsApp chat uses Noise and often has no TLS SNI. SNI-relative +s strategies
+        // therefore do nothing to its first packets. Keep a proven absolute-offset TCP
+        // fallback (the standalone WApp default was chain+udp); sing-box owns UDP here,
+        // so the old -a1 UDP spoof flag must not be passed to these TCP-only ByeDPI workers.
+        val whatsappNoSni = mapOf(
+            "split+disorder" to "chain",
+            "disorder+udp" to "disorder0",
+            "split+udp" to "split0",
+            "disorder0+udp" to "disorder0",
+            "split" to "split0",
+            "disorder" to "disorder0",
+            "tlsrec" to "chain",
+            "split+tlsrec" to "chain",
+            "disorder+tlsrec" to "chain",
+            "oob+tlsrec" to "chain",
+            "oob" to "disorder0",
+            "disoob" to "disorder0",
+            "chain-tlsrec" to "chain",
+            "chain-fine" to "chain",
+            "chain-fake" to "chain",
+            "fake+disorder" to "chain",
+            "fake+oob" to "chain",
+            "fake+split" to "chain",
+            "fake+tlsrec" to "chain",
+            "fake3+disorder" to "chain",
+            "fake4+disorder" to "chain",
+            "fake6+disorder" to "chain",
+            "fake12+disorder" to "chain",
+            "fake-sni+disorder" to "chain",
+            "fake-rand+disorder" to "chain",
+            "fake-md5+disorder" to "chain",
+            "chain-fake-sni" to "chain",
+            "chain+udp" to "chain",
+        )
         val mapped = when (profileId) {
+            "whatsapp" -> whatsappNoSni[name] ?: name
             "youtube" -> when (name) {
                 "disorder+udp", "chain+udp", "disorder0+udp", "split+udp" -> "chain-tlsrec"
                 else -> name
