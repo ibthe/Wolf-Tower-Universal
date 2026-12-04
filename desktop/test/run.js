@@ -820,7 +820,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
         s.once('data', (d) => {
           seenAtyp = d[3];
           s.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
-          s.on('data', (x) => s.write(Buffer.concat([Buffer.from('ok:'), x])));
+          s.on('data', (x) => s.write(replyBytes || Buffer.concat([Buffer.from('ok:'), x])));
         });
       });
     });
@@ -1042,7 +1042,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
   });
 
   // поддельный ByeDPI: соединение с "молчащими" адресами принимает, но на запрос не отвечает (как обрыв после ClientHello)
-  const fakeSilentUpstream = async (silentIps, seen) => {
+  const fakeSilentUpstream = async (silentIps, seen, replyBytes = null) => {
     const srv = net.createServer((s) => {
       s.on('error', () => {});
       s.once('data', () => {
@@ -1235,7 +1235,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const seenRoute = [];
     const seenMain = [];
     const routeSrv = await fakeSilentUpstream(['203.0.113.50'], seenRoute); // свой путь молчит на этом адресе
-    const mainSrv = await fakeSilentUpstream([], seenMain); // основной отвечает
+    // Имитация TLS Alert record: это ответ сервера на ClientHello, а не эхо запроса.\n    const mainSrv = await fakeSilentUpstream([], seenMain, Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x28]));
     const logs = [];
     const front = new DohSocks({
       upstreamPort: mainSrv.address().port,
@@ -1251,7 +1251,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     const t0 = Date.now();
     const a1 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
     const dt = Date.now() - t0;
-    assert.ok(a1.startsWith('ok:'), a1);
+    assert.ok(a1.startsWith('......('), 'резервный путь должен вернуть TLS record, а не эхо: ' + a1);
     assert.ok(dt < 1400, 'ответ пришёл от запасного пути раньше таймаута молчащего: ' + dt);
     assert.strictEqual(front.counters.hedgeWins, 1);
     const youtubeTrace = logs.find((line) => line.includes('YouTube TLS CDN rr4---sn-test.googlevideo.com')) || '';
@@ -1261,7 +1261,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     // второй запрос к тому же узлу сразу идёт запомненным путём, без ожидания
     const t1 = Date.now();
     const a2 = await viaFrontTls(front, 'rr4---sn-test.googlevideo.com');
-    assert.ok(a2.startsWith('ok:') && Date.now() - t1 < 600, 'запомненный путь: ' + (Date.now() - t1));
+    assert.ok(a2.startsWith('......(') && Date.now() - t1 < 600, 'запомненный путь должен вернуть TLS record: ' + a2);
     assert.strictEqual(dohHealth.pathGoodIp.get('203.0.113.50').id, 'main');
     await front.stop();
     routeSrv.close();
