@@ -43,17 +43,30 @@ class SingBoxConfigTest {
         assertEquals("tcp-proxy", rules.first { it.network == "tcp" }.outbound)
     }
 
-    @Test fun whatsappKnownDomainsUseDedicatedRouteAndNoSniFallsBackToMainTcp() {
-        val rules = buildSingBoxTransportRules(
-            "udp-direct",
-            emptyList(),
-            listOf(Triple("whatsapp", listOf("whatsapp.net", "whatsapp.net"), 18082)),
-        )
-        val known = rules.first { it.outbound == "tcp-proxy-whatsapp" }
+    @Test fun whatsappKnownDomainsUseDedicatedTcpAndUdpRouteAndNoSniFallsBackToMainTcp() {
+        val routes = listOf(Triple("whatsapp", listOf("whatsapp.net", "whatsapp.net"), 18082))
+        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), routes)
+        val known = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "tcp" }
         assertEquals(listOf("whatsapp.net"), known.domainSuffix)
-        // A connection with no recoverable hostname cannot match the domain rule.
-        // It therefore reaches the unconditional TCP fallback rather than being dropped.
+        val udp = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "udp" }
+        assertTrue(udp.domainSuffix.isEmpty()) // single selected app: all its UDP uses the WhatsApp worker
         val fallback = rules.first { it.network == "tcp" && it.domainSuffix.isEmpty() }
         assertEquals("tcp-proxy", fallback.outbound)
+    }
+
+    @Test fun mixedAppsRouteOnlyWhatsAppUdpDomainsToByeDpi() {
+        val routes = listOf(
+            Triple("youtube", listOf("googlevideo.com"), 18083),
+            Triple("whatsapp", listOf("whatsapp.net"), 18082),
+        )
+        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), routes)
+        val udp = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "udp" }
+        assertEquals(listOf("whatsapp.net"), udp.domainSuffix)
+    }
+
+    @Test fun whatsappUdpRouteCanBeDisabledWhenUdpIsExplicitlyBlocked() {
+        val routes = listOf(Triple("whatsapp", listOf("whatsapp.net"), 18082))
+        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), routes, whatsappUdpEnabled = false)
+        assertFalse(rules.any { it.network == "udp" && it.outbound == "tcp-proxy-whatsapp" })
     }
 }
