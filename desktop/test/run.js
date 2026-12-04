@@ -1716,6 +1716,50 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     }
   });
 
+  await test('движок: softRestart обновляет PAC, когда старого SOCKS-переходника уже нет', async () => {
+    const st = new Store(path.join(tmp, 'soft-restart-pac-no-front'));
+    const eng = new Engine({ resourcesDir: root, store: st, config });
+    const originalCheck = sysproxy.check;
+    const originalInstall = sysproxy.install;
+    let installedUrl = '';
+    try {
+      await eng.pac.start();
+      eng.pac.updateGroups([{ domains: ['youtube.com'], port: 41001 }]);
+      installedUrl = eng.pac.url;
+
+      sysproxy.check = async (url) => ({ ok: installedUrl === url, detail: installedUrl || 'устаревший PAC' });
+      sysproxy.install = async (url, _store, log) => {
+        installedUrl = url;
+        log('PAC URL обновлён тестом');
+      };
+
+      eng.running = true;
+      eng.spec = {
+        sel: [{ profile: { id: 'youtube', domains: ['youtube.com'] }, strategy: 'chain' }],
+        port: 18080,
+        extras: [],
+      };
+      eng.front = null;
+      eng.bye = { stop: async () => {} };
+      eng.extra = [];
+      eng.stopExtras = async () => { eng.extra = []; };
+      eng.launchByedpi = async () => { eng.bye = { stop: async () => {} }; return true; };
+      eng.launchFront = async () => {
+        const front = { ports: { youtube: 42001 }, port: 42001 };
+        eng.front = front;
+        return front;
+      };
+
+      assert.strictEqual(await eng.softRestart('previous SOCKS front missing'), true);
+      assert.notStrictEqual(eng.pac.url, installedUrl.replace(/\?v=\d+$/, '?v=' + (Number((installedUrl.match(/\?v=(\d+)/) || [])[1] || 0) - 1)), 'PAC revision must advance');
+      assert.strictEqual(installedUrl, eng.pac.url, 'system proxy must be pointed at the new PAC URL even with no previous listeners');
+    } finally {
+      sysproxy.check = originalCheck;
+      sysproxy.install = originalInstall;
+      await eng.pac.stop();
+    }
+  });
+
   console.log(results.join('\n'));
   console.log(`\nПройдено проверок: ${passed}${process.exitCode ? ', ЕСТЬ ОШИБКИ' : ''}`);
   fs.rmSync(tmp, { recursive: true, force: true });
