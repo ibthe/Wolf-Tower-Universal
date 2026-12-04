@@ -143,6 +143,17 @@ object StrategyArgs {
     }
 
     /**
+     * WhatsApp's working standalone route used ByeDPI for both TCP and UDP. Keep the
+     * protocol-specific absolute TCP mapping, but preserve/add the UDP spoof flag on the
+     * dedicated WhatsApp SOCKS worker so sing-box can use its SOCKS5 UDP ASSOCIATE.
+     */
+    fun forServiceWithUdp(profileId: String, name: String): List<String> {
+        val args = forService(profileId, name)
+        if (profileId != "whatsapp" || args.any { it.startsWith("-a") }) return args
+        return args + "-a1"
+    }
+
+    /**
      * Своя стратегия для каждого сервиса: группы опций ByeDPI, разделённые --auto=none.
      * Группа по доменам срабатывает по SNI. Для сервисов с ip_ranges (Telegram подключается по IP
      * без имени сайта) добавляется вторая группа с фильтром по IP-диапазонам: в ByeDPI фильтры
