@@ -67,7 +67,7 @@ class DpiVpnService : VpnService() {
     private var activeEngine = Engines.BYEDPI
     private var shim: DohSocksShim? = null
 
-    /** Отдельные TCP ByeDPI outbounds для сервисов без SNI (WhatsApp), маршрутизируемые sing-box по доменам. */
+    /** Отдельные SOCKS5 outbounds; WhatsApp использует свой worker и для UDP ASSOCIATE. */
     private val extraPorts = HashMap<String, Int>()
     private val extraProcs = HashMap<String, ByeDpiProcess>()
     private var executor: ScheduledExecutorService? = null
@@ -191,7 +191,7 @@ class DpiVpnService : VpnService() {
                 }
                 extraProcs[profile.id] = extra
                 extraPorts[profile.id] = port
-                appendLog("${profile.name}: отдельный TCP outbound подготовлен на порту $port")
+                appendLog("${profile.name}: отдельный SOCKS5 outbound подготовлен на порту $port")
             }
         }
 
@@ -233,7 +233,7 @@ class DpiVpnService : VpnService() {
                 return
             }
             transportRouter = router
-            appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box")
+            appendLog("Маршруты разделены: TCP -> ${Engines.label(engine)}, UDP -> sing-box (WhatsApp UDP -> ByeDPI при включённой поддержке)")
         }
 
         val routes = ArrayList<ShimRoute>()
