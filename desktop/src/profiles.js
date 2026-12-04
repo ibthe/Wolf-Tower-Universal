@@ -131,9 +131,12 @@ const SERVICE_STRATEGY_MAP = {
   instagram: { 'disorder+udp': 'chain-mix2', 'chain+udp': 'chain-mix2', 'disorder0+udp': 'chain-mix2', 'split+udp': 'chain-mix2' },
 };
 
+function serviceStrategyName(profileId, strategy) {
+  return (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
+}
+
 function forService(profileId, strategy) {
-  const mapped = (SERVICE_STRATEGY_MAP[profileId] || {})[strategy] || strategy;
-  return forName(mapped);
+  return forName(serviceStrategyName(profileId, strategy));
 }
 
 /**
@@ -221,4 +224,4 @@ function enabledIds(config, store) {
   return Array.isArray(saved) ? all.filter((id) => saved.includes(id)) : all;
 }
 
-module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, parseRaw, buildGroups, parseConfig, loadConfig };
+module.exports = { BASE, supported, enabledIds, LIBRARY, forName, forService, serviceStrategyName, parseRaw, buildGroups, parseConfig, loadConfig };
