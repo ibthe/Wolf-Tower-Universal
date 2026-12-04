@@ -47,13 +47,22 @@ class SingBoxConfigTest {
 
     @Test fun whatsappKnownDomainsUseDedicatedTcpAndUdpRouteAndNoSniFallsBackToMainTcp() {
         val routes = listOf(Triple("whatsapp", listOf("whatsapp.net", "whatsapp.net"), 18082))
-        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), routes)
+        val rules = buildSingBoxTransportRules(
+            "udp-direct", emptyList(), routes, whatsappUdpAllTraffic = true,
+        )
         val known = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "tcp" }
         assertEquals(listOf("whatsapp.net"), known.domainSuffix)
         val udp = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "udp" }
-        assertTrue(udp.domainSuffix.isEmpty()) // single selected app: all its UDP uses the WhatsApp worker
+        assertTrue(udp.domainSuffix.isEmpty()) // only the WhatsApp app is selected into this TUN
         val fallback = rules.first { it.network == "tcp" && it.domainSuffix.isEmpty() }
         assertEquals("tcp-proxy", fallback.outbound)
+    }
+
+    @Test fun selectedAppsWithNoneStrategyDoNotAccidentallySendAllUdpToWhatsApp() {
+        val routes = listOf(Triple("whatsapp", listOf("whatsapp.net"), 18082))
+        val rules = buildSingBoxTransportRules("udp-direct", emptyList(), routes, whatsappUdpAllTraffic = false)
+        val udp = rules.first { it.outbound == "tcp-proxy-whatsapp" && it.network == "udp" }
+        assertEquals(listOf("whatsapp.net"), udp.domainSuffix)
     }
 
     @Test fun mixedAppsRouteOnlyWhatsAppUdpDomainsToByeDpi() {
