@@ -14,7 +14,7 @@ class ServiceRoutePolicyTest {
     @Test fun whatsappWithoutSniFallsBackToUnfilteredMainByeDpiWhenServicesAreCombined() {
         val youtube = profile("youtube") to "chain-tlsrec"
         val instagram = profile("instagram") to "chain-mix2"
-        val whatsapp = profile("whatsapp", matchAll = true) to "disorder0"
+        val whatsapp = profile("whatsapp", matchAll = true) to "split+disorder"
         val plan = ServiceRoutePolicy.plan(listOf(youtube, instagram, whatsapp))
 
         assertTrue(plan.whatsappNoSniFallback)
@@ -23,7 +23,7 @@ class ServiceRoutePolicyTest {
         // StrategyArgs.buildGroups sees a single matchAll profile and emits strategy flags without --hosts.
         val args = StrategyArgs.buildGroups(plan.mainSelection)
         assertFalse(args.contains("--hosts"))
-        assertTrue(args.containsAll(StrategyArgs.forName("disorder0")))
+        assertEquals(StrategyArgs.forName("chain"), args)
     }
 
     @Test fun singleWhatsappKeepsTheExistingWappSingleRouteModel() {
