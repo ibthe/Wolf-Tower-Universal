@@ -1725,7 +1725,8 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     try {
       await eng.pac.start();
       eng.pac.updateGroups([{ domains: ['youtube.com'], port: 41001 }]);
-      installedUrl = eng.pac.url;
+      const previousUrl = eng.pac.url;
+      installedUrl = previousUrl;
 
       sysproxy.check = async (url) => ({ ok: installedUrl === url, detail: installedUrl || 'устаревший PAC' });
       sysproxy.install = async (url, _store, log) => {
@@ -1751,7 +1752,7 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
       };
 
       assert.strictEqual(await eng.softRestart('previous SOCKS front missing'), true);
-      assert.notStrictEqual(eng.pac.url, installedUrl.replace(/\?v=\d+$/, '?v=' + (Number((installedUrl.match(/\?v=(\d+)/) || [])[1] || 0) - 1)), 'PAC revision must advance');
+      assert.notStrictEqual(eng.pac.url, previousUrl, 'PAC revision must advance');
       assert.strictEqual(installedUrl, eng.pac.url, 'system proxy must be pointed at the new PAC URL even with no previous listeners');
     } finally {
       sysproxy.check = originalCheck;
