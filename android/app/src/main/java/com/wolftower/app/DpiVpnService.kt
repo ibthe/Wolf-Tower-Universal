@@ -203,9 +203,13 @@ class DpiVpnService : VpnService() {
             // сервисов без SNI (в частности WhatsApp) остаются отдельными SOCKS outbounds.
             var tcpProxyPort = byePort
             if (engine == Engines.BYEDPI) {
+                // Keep the multi-IP SOCKS bridge, but respect the user's DNS mode.
+                // Previously this bridge always forced DoH with no system fallback even when DoH was disabled.
+                val dohEnabled = Settings.dohEnabled(this)
                 val mainShim = DohSocksShim(
                     Ports.free(), byePort, ::appendLog,
-                    allowSystemDnsFallback = false,
+                    resolver = { host -> if (dohEnabled) Doh.resolve(host) else null },
+                    allowSystemDnsFallback = !dohEnabled,
                 )
                 if (!mainShim.start()) {
                     fail(tr("DoH-прокси не запустился"))
@@ -213,7 +217,8 @@ class DpiVpnService : VpnService() {
                 }
                 shim = mainShim
                 tcpProxyPort = mainShim.port
-                appendLog("Основной TCP-маршрут: sing-box -> DoH SOCKS :$tcpProxyPort -> ByeDPI :$byePort")
+                val dnsMode = if (dohEnabled) "DoH" else "системный DNS"
+                appendLog("Основной TCP-маршрут: sing-box -> SOCKS ($dnsMode) :$tcpProxyPort -> ByeDPI :$byePort")
             }
             val router = LocalProcess("sing-box-transport-router")
             val whatsappUdpEnabled = "-U" !in noUdpArgs()
