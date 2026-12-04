@@ -502,19 +502,35 @@ const config = loadConfig([path.join(root, 'profiles', 'profiles.json')]);
     assert.strictEqual(empty.FindProxyForURL('http://youtube.com/', 'youtube.com'), 'DIRECT');
   });
 
-  await test('PAC-сервер отдаёт актуальный файл', async () => {
+  await test('PAC-сервер меняет URL при каждом обновлении маршрутов и отдаёт свежие SOCKS-порты', async () => {
     const s = new PacServer();
     await s.start();
     s.update(['youtube.com'], 1234);
-    const body = await new Promise((resolve) =>
-      http.get(s.url, (r) => {
+    const firstUrl = s.url;
+    const readPac = (url) => new Promise((resolve, reject) =>
+      http.get(url, (r) => {
         let d = '';
-        r.on('data', (c) => (d += c));
-        r.on('end', () => resolve({ d, type: r.headers['content-type'] }));
-      })
+        r.on('data', (chunk) => (d += chunk));
+        r.on('end', () => resolve({
+          body: d,
+          type: r.headers['content-type'],
+          cache: r.headers['cache-control'],
+        }));
+      }).on('error', reject)
     );
-    assert(body.d.includes('127.0.0.1:1234'));
-    assert.strictEqual(body.type, 'application/x-ns-proxy-autoconfig');
+    const first = await readPac(firstUrl);
+    assert(first.body.includes('127.0.0.1:1234'));
+    assert.strictEqual(first.type, 'application/x-ns-proxy-autoconfig');
+    assert.strictEqual(first.cache, 'no-store');
+
+    // Protection restart recreates SOCKS listeners on new ephemeral ports.
+    // The OS must see a different PAC URL and fetch the new routing table.
+    s.updateGroups([{ domains: ['whatsapp.com'], port: 5678 }]);
+    const secondUrl = s.url;
+    assert.notStrictEqual(secondUrl, firstUrl, 'PAC URL must be cache-busted after route update');
+    const second = await readPac(secondUrl);
+    assert(second.body.includes('127.0.0.1:5678'));
+    assert(!second.body.includes('127.0.0.1:1234'), 'stale SOCKS port must not survive in the new PAC');
     await s.stop();
   });
 
