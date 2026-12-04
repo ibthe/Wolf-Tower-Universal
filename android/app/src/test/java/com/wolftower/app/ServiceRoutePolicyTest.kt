@@ -36,6 +36,15 @@ class ServiceRoutePolicyTest {
         assertFalse(StrategyArgs.buildGroups(plan.mainSelection).contains("--hosts"))
     }
 
+    @Test fun whatsappTlsOnlySelectionsUseAbsoluteOffsetsForNoiseWithoutSni() {
+        assertEquals(listOf("-d1"), StrategyArgs.forService("whatsapp", "disorder+udp"))
+        assertEquals(listOf("-s1"), StrategyArgs.forService("whatsapp", "split+udp"))
+        assertEquals(StrategyArgs.forName("chain"), StrategyArgs.forService("whatsapp", "split+disorder"))
+        assertEquals(StrategyArgs.forName("chain"), StrategyArgs.forService("whatsapp", "chain+udp"))
+        assertEquals(StrategyArgs.forName("chain-tlsrec"), StrategyArgs.forService("youtube", "chain-tlsrec"))
+        assertEquals(StrategyArgs.forName("chain-mix2"), StrategyArgs.forService("instagram", "chain-mix2"))
+    }
+
     @Test fun otherMultiServiceSelectionsKeepExistingDomainSplit() {
         val youtube = profile("youtube") to "chain-tlsrec"
         val instagram = profile("instagram") to "chain-mix2"
