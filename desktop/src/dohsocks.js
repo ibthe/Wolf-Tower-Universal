@@ -81,9 +81,16 @@ function dohQuery(ep, name, timeoutMs, localAddress = null, recordType = 'A') {
  * на остальные: разные серверы отдают разные адреса, а часть адресов провайдер может блокировать по IP
  * (например, у Instagram один адрес закрыт, а другой открывается).
  */
-function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, recordType = 'A') {
+// Additional endpoints are consulted only after a WhatsApp Web/media failure.
+// Each endpoint is pinned by IP, while TLS SNI and HTTP Host remain the resolver hostname.
+const WHATSAPP_DOH_ENDPOINTS = [
+  { host: '94.140.14.14', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+  { host: '94.140.15.15', servername: 'dns.adguard-dns.com', authority: 'dns.adguard-dns.com', path: '/resolve' },
+];
+
+function dohResolveFromEndpoints(name, endpoints, timeoutMs, graceMs, localAddress, recordType) {
   return new Promise((resolve, reject) => {
-    let left = DOH_ENDPOINTS.length;
+    let left = endpoints.length;
     let lastErr;
     const ips = [];
     let ttl = Infinity;
@@ -93,9 +100,11 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, 
       if (done) return;
       done = true;
       clearTimeout(timer);
-      resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 });
+      ips.length
+        ? resolve({ ips: [...new Set(ips)], ttl: Number.isFinite(ttl) ? ttl : 0 })
+        : reject(lastErr || new Error('нет ответов DoH'));
     };
-    for (const ep of DOH_ENDPOINTS) {
+    for (const ep of endpoints) {
       dohQuery(ep, name, timeoutMs, localAddress, recordType).then(
         (r) => {
           ips.push(...r.ips);
@@ -105,11 +114,27 @@ function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, 
         },
         (e) => {
           lastErr = e;
-          if (--left === 0) (ips.length ? finish() : reject(lastErr));
+          if (--left === 0) finish();
         }
       );
     }
   });
+}
+
+function dohResolve(name, timeoutMs = 3000, graceMs = 250, localAddress = null, recordType = 'A') {
+  return dohResolveFromEndpoints(name, DOH_ENDPOINTS, timeoutMs, graceMs, localAddress, recordType);
+}
+
+/** Expanded independent resolver pool, used only for retries of WhatsApp Web/media hostnames. */
+function dohResolveWhatsApp(name, timeoutMs = 3000, graceMs = 700, localAddress = null, recordType = 'A') {
+  return dohResolveFromEndpoints(
+    name,
+    [...DOH_ENDPOINTS, ...WHATSAPP_DOH_ENDPOINTS],
+    timeoutMs,
+    graceMs,
+    localAddress,
+    recordType
+  );
 }
 
 /**
@@ -586,6 +611,7 @@ class DohSocks {
     routes = [],
     log = () => {},
     doh = dohResolve,
+    dohWhatsApp = null,
     lookup = dns.promises.lookup,
     doh6 = null,
     ipv6Upstream = false,
@@ -607,6 +633,7 @@ class DohSocks {
     this.seen = new Set(); // хосты, о первом соединении с которыми уже записано в журнал
     this.log = log;
     this.doh = doh;
+    this.dohWhatsApp = typeof dohWhatsApp === 'function' ? dohWhatsApp : null;
     this.lookup = lookup;
     this.doh6 = doh6;
     this.ipv6Upstream = !!ipv6Upstream;
@@ -887,7 +914,9 @@ class DohSocks {
       // Refresh only this exact WhatsApp hostname, bypassing its still-valid 60s DNS cache;
       // never borrow addresses from Facebook/Instagram hostnames.
       try {
-        const refreshed = await candidateIps(host, this.doh, this.lookup, this.doh6, { freshDns: true });
+        const useExpandedWhatsAppDns = route.name.startsWith('WhatsApp Web') || route.name.startsWith('WhatsApp media/CDN');
+        const refreshDoh = useExpandedWhatsAppDns && this.dohWhatsApp ? this.dohWhatsApp : this.doh;
+        const refreshed = await candidateIps(host, refreshDoh, this.lookup, this.doh6, { freshDns: true });
         const tried = new Set(ips);
         const freshOnly = refreshed.filter((ip) => !tried.has(ip));
         if (freshOnly.length) {
@@ -910,7 +939,7 @@ class DohSocks {
             } catch (e) { lastErr = e; if (client.destroyed) return; }
           }
         } else {
-          this.log(`WhatsApp DNS refresh: ${host}, новых адресов нет; DNS вернул прежний набор`);
+          this.log(`WhatsApp DNS refresh: ${host}, новых адресов нет; ${useExpandedWhatsAppDns && this.dohWhatsApp ? 'расширенный пул DoH' : 'DoH'} вернул прежний набор`);
         }
       } catch (e) {
         this.log(`WhatsApp DNS refresh не удался для ${host}: ${e.message}`);
@@ -1252,9 +1281,10 @@ module.exports = {
   resolve6,
   parseDohAnswer,
   dohResolve,
+  dohResolveWhatsApp,
   raceConnect,
   candidateIps,
   dohStat,
   resetMemory,
-  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, hostGood, ipv6ToBuffer, ipsForPath },
+  _test: { markBad, markGood, isBad, badUntil, familyGood, cache, inflight, pathBad, pathGoodIp, pathGoodGroup, orderPaths, isPathBad, resetMemory, DOH_ENDPOINTS, WHATSAPP_DOH_ENDPOINTS, hostGood, ipv6ToBuffer, ipsForPath },
 };
