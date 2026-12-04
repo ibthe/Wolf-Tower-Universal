@@ -185,7 +185,7 @@ class DpiVpnService : VpnService() {
             for ((profile, strategy) in dedicated) {
                 val port = Ports.free()
                 val extra = ByeDpiProcess(this)
-                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forService(profile.id, strategy), ::appendLog)) {
+                if (!extra.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forServiceWithUdp(profile.id, strategy), ::appendLog)) {
                     fail("Не удалось запустить отдельный TCP-маршрут для ${profile.name}")
                     return
                 }
@@ -216,7 +216,11 @@ class DpiVpnService : VpnService() {
                 appendLog("Основной TCP-маршрут: sing-box -> DoH SOCKS :$tcpProxyPort -> ByeDPI :$byePort")
             }
             val router = LocalProcess("sing-box-transport-router")
-            if (!SingBoxRunner.startTcpUdpRouter(this, socksPort, tcpProxyPort, engine, router, ::appendLog, serviceRoutes)) {
+            val whatsappUdpEnabled = "-U" !in noUdpArgs()
+            if (!SingBoxRunner.startTcpUdpRouter(
+                    this, socksPort, tcpProxyPort, engine, router, ::appendLog,
+                    serviceRoutes, whatsappUdpEnabled,
+                )) {
                 fail(tr("Не удалось запустить маршрутизатор TCP/UDP sing-box"))
                 return
             }
