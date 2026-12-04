@@ -3,7 +3,7 @@ const EventEmitter = require('events');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { buildGroups, enabledIds, supported, BASE, forName } = require('./profiles');
+const { buildGroups, enabledIds, supported, BASE, forName, serviceStrategyName } = require('./profiles');
 const { PacServer } = require('./pac');
 const { DohSocks, dohResolve } = require('./dohsocks');
 const sysproxy = require('./sysproxy');
@@ -38,7 +38,7 @@ function buildRouteSpecs(selection) {
       routes.push({
         name: 'WhatsApp chat (selected strategy)',
         domains: ['g.whatsapp.net', 's.whatsapp.net'],
-        strategy: whatsapp.strategy,
+        strategy: serviceStrategyName('whatsapp', whatsapp.strategy),
       });
     }
     routes.push({
