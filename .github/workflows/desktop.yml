@@ -234,7 +234,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build ciadpi
-        run: make -C third_party/byedpi
+        # Шаг по умолчанию идёт из desktop/, поэтому путь задаём от корня репозитория.
+        run: make -C "${{ github.workspace }}/third_party/byedpi"
       - uses: actions/setup-node@v4
         with:
           node-version: 20
