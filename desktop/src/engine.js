@@ -641,7 +641,9 @@ class Engine extends EventEmitter {
         this.log('Локальные SOCKS-порты сохранены; ByeDPI восстановлен за переходником');
       } else {
         const front = await this.launchFront(prev);
-        if (!Object.keys(prev).every((k) => front.ports[k] === prev[k])) {
+        const samePorts = Object.keys(prev).length === Object.keys(front.ports).length &&
+          Object.entries(front.ports).every(([label, port]) => prev[label] === port);
+        if (!samePorts) {
           this.pac.updateGroups(this.pacGroups(this.spec.sel, front.ports));
           // Одного обновления содержимого локального PAC недостаточно: ОС могла закэшировать старый URL.
           // Переустанавливаем новую версию URL после смены SOCKS-портов.
