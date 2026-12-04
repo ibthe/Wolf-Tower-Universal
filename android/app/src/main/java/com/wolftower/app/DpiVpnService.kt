@@ -532,7 +532,7 @@ class DpiVpnService : VpnService() {
                 val port = extraPorts[p.id] ?: continue
                 extraProcs[p.id]?.stop()
                 val ep = ByeDpiProcess(this)
-                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forName(st), ::appendLog)) {
+                if (!ep.start(port, StrategyArgs.BASE + noUdpArgs() + StrategyArgs.forServiceWithUdp(p.id, st), ::appendLog)) {
                     extraProcs.remove(p.id)
                     return false
                 }
